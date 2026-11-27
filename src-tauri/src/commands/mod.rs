@@ -1,0 +1,10 @@
+pub mod ar_ap_cmd;
+pub mod auth_cmd;
+pub mod hardware_cmd;
+pub mod inventory_cmd;
+pub mod master_cmd;
+pub mod pos_cmd;
+pub mod profile_cmd;
+pub mod rbac_cmd;
+pub mod report_cmd;
+pub mod settings_cmd;
