@@ -6,11 +6,12 @@ use crate::app_state::AppState;
 use crate::commands::settings_cmd::save_hardware_config_service;
 use crate::models::auth::StoreSettings;
 use crate::models::reports::{
-    AvailableHardwareDevices, HardwareTestResult, PrinterConfig, SerialScannerStatus,
+    AvailableHardwareDevices, DetectedPrinter, HardwareTestResult, PrinterConfig,
+    SerialScannerStatus,
 };
 use crate::services::hardware::{
     list_available_devices, parse_printer_config, prepare_simulated_barcode_scan,
-    start_serial_scanner_reader, test_drawer_kick, test_print,
+    scan_lan_printers, start_serial_scanner_reader, test_drawer_kick, test_print,
 };
 
 async fn resolve_effective_printer_config(
@@ -67,6 +68,20 @@ pub async fn hardware_list_devices(
         .await
         .map_err(|e| e.to_string())?;
     Ok(list_available_devices())
+}
+
+#[tauri::command]
+pub async fn hardware_scan_lan_printers(
+    subnet_prefix: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<DetectedPrinter>, String> {
+    state
+        .require_permission("hardware.manage")
+        .await
+        .map_err(|e| e.to_string())?;
+    scan_lan_printers(subnet_prefix)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

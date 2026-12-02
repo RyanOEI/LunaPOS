@@ -7,6 +7,7 @@ import {
   Search,
   XCircle,
 } from "lucide-react";
+import { invalidateProducts } from "../../../lib/queryInvalidation";
 import { api } from "../../../lib/tauri";
 import type { Category, ProductWithUnits, Unit } from "../../../types/master";
 import { ProductModal } from "./ProductModal";
@@ -83,7 +84,7 @@ export const ProductScreen: React.FC = () => {
     setDeleteError(null);
     try {
       await api.productDelete(selectedProduct.product.id);
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      await invalidateProducts(queryClient);
       setDeleteModalOpen(false);
     } catch (err: unknown) {
       setDeleteError(typeof err === "string" ? err : String(err));
@@ -93,7 +94,7 @@ export const ProductScreen: React.FC = () => {
   };
 
   const handleSuccess = () => {
-    queryClient.invalidateQueries({ queryKey: ["products"] });
+    void invalidateProducts(queryClient);
   };
 
   return (

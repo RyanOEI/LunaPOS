@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 
 use chrono::{Duration, Utc};
-use lunapos_lib::commands::settings_cmd::update_store_settings_service;
+use lunapos_lib::commands::settings_cmd::{update_store_settings_service, validate_printer_config};
 use lunapos_lib::db::init::initialize_database;
 use lunapos_lib::error::AppError;
 use lunapos_lib::models::ar_ap::*;
@@ -15,7 +15,11 @@ use lunapos_lib::models::pos::*;
 use lunapos_lib::models::reports::*;
 use lunapos_lib::services::auth_service;
 use lunapos_lib::services::excel_exporter::export_report_excel;
-use lunapos_lib::services::hardware::{kick_cash_drawer, print_receipt_text};
+use lunapos_lib::services::hardware::{
+    is_likely_usb_printer, kick_cash_drawer, list_available_devices, parse_printer_config,
+    parse_subnet_prefix, print_receipt_text, probe_tcp_host, scan_lan_printers,
+    validate_os_printer_queue_name,
+};
 use lunapos_lib::services::master_service::*;
 use lunapos_lib::services::report_service::*;
 use lunapos_lib::services::warehouse_service::{create_adjustment, create_receipt, create_transfer};
@@ -1276,6 +1280,8 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
         scanner_mode: None,
         scanner_port: None,
         scanner_baud_rate: None,
+        printer_name: None,
+        usb_serial: None,
     };
     let res_lan_fb = print_receipt_text("Test", Some(&unreachable_lan)).unwrap();
     assert!(res_lan_fb.success && res_lan_fb.simulated);
@@ -1293,6 +1299,8 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
         scanner_mode: None,
         scanner_port: None,
         scanner_baud_rate: None,
+        printer_name: None,
+        usb_serial: None,
     };
     let res_ser_fb = kick_cash_drawer(Some(&missing_serial)).unwrap();
     assert!(res_ser_fb.success && res_ser_fb.simulated);
@@ -1310,6 +1318,8 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
         scanner_mode: None,
         scanner_port: None,
         scanner_baud_rate: None,
+        printer_name: None,
+        usb_serial: None,
     };
     let res_usb_fb = print_receipt_text("Test", Some(&missing_usb)).unwrap();
     assert!(res_usb_fb.success && res_usb_fb.simulated);
@@ -1343,6 +1353,8 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
         scanner_mode: None,
         scanner_port: None,
         scanner_baud_rate: None,
+        printer_name: None,
+        usb_serial: None,
     };
 
     let live_print = print_receipt_text("LUNAPOS LIVE RECEIPT", Some(&lan_cfg)).unwrap();
@@ -2399,4 +2411,75 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
     assert_eq!(part_pm, dec!(32890.00));
 
     teardown_test_db(pool, profile, db_name).await;
+}
+
+#[tokio::test]
+async fn test_10_printer_auto_discovery_os_spooler_and_lan_probe() {
+    // 1. Backward compatibility: legacy JSON without printer_name/usb_serial must parse cleanly
+    let legacy_json = serde_json::json!({
+        "interface_type": "USB",
+        "endpoint": "04b8:0202",
+        "paper_width": 80,
+        "auto_cut": true,
+        "open_drawer": true
+    });
+    let parsed_legacy = parse_printer_config(Some(&legacy_json)).expect("Legacy PrinterConfig must parse");
+    assert_eq!(parsed_legacy.interface_type, "USB");
+    assert_eq!(parsed_legacy.endpoint, "04b8:0202");
+    assert!(parsed_legacy.printer_name.is_none());
+    assert!(parsed_legacy.usb_serial.is_none());
+
+    // 2. OS interface validation & queue name safety
+    let os_cfg = PrinterConfig {
+        interface_type: "OS".to_string(),
+        endpoint: "NONEXISTENT_LUNAPOS_QUEUE_999".to_string(),
+        paper_width: 80,
+        auto_cut: true,
+        open_drawer: true,
+        auto_print: true,
+        baud_rate: None,
+        drawer_pin: Some(0),
+        drawer_mode: Some("PRINTER_RJ11".to_string()),
+        scanner_mode: Some("HID".to_string()),
+        scanner_port: None,
+        scanner_baud_rate: None,
+        printer_name: Some("Epson TM-T82X (OS)".to_string()),
+        usb_serial: None,
+    };
+    validate_printer_config(&os_cfg).expect("OS interface_type must be valid");
+
+    // Non-existent OS printer queue must fall back cleanly to simulation without error/panic
+    let os_print = print_receipt_text("TEST OS FALLBACK", Some(&os_cfg)).unwrap();
+    assert!(os_print.success && os_print.simulated);
+    let os_kick = kick_cash_drawer(Some(&os_cfg)).unwrap();
+    assert!(os_kick.success && os_kick.simulated);
+
+    assert!(validate_os_printer_queue_name("EPSON_TM_T82").is_ok());
+    assert!(validate_os_printer_queue_name("-bad-flag").is_err());
+    assert!(validate_os_printer_queue_name("   ").is_err());
+    assert!(validate_os_printer_queue_name("bad\nqueue").is_err());
+
+    // 3. USB printer classification helper
+    assert!(is_likely_usb_printer(0x9999, true), "USB Printer Class 0x07 must match");
+    assert!(is_likely_usb_printer(0x04b8, false), "Epson VID must match");
+    assert!(!is_likely_usb_printer(0x046d, false), "Logitech HID without class 0x07 must not match");
+
+    // 4. Subnet prefix parser & TCP probe against ephemeral listener
+    assert_eq!(parse_subnet_prefix("192.168.1").unwrap(), [192, 168, 1]);
+    assert_eq!(parse_subnet_prefix("10.0.5.").unwrap(), [10, 0, 5]);
+    assert!(matches!(parse_subnet_prefix("192.168"), Err(AppError::Validation(_))));
+    assert!(matches!(parse_subnet_prefix("999.168.1"), Err(AppError::Validation(_))));
+
+    let bad_scan = scan_lan_printers(Some("invalid.subnet".to_string())).await;
+    assert!(matches!(bad_scan, Err(AppError::Validation(_))));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("Bind loopback TCP probe listener");
+    let open_addr = listener.local_addr().unwrap();
+    assert!(probe_tcp_host(open_addr, std::time::Duration::from_millis(250)).await);
+    drop(listener);
+    assert!(!probe_tcp_host(open_addr, std::time::Duration::from_millis(150)).await);
+
+    // 5. Device discovery runs cleanly without panicking in headless/dev environments
+    let devices = list_available_devices();
+    assert_eq!(devices.serial_ports.len(), devices.serial_port_details.len());
 }

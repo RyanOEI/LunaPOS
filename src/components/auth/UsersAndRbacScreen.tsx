@@ -17,6 +17,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { invalidateRbacUsers } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import { useAuthStore } from "../../stores/authStore";
 import type {
@@ -149,8 +150,7 @@ export const UsersAndRbacScreen: React.FC = () => {
         must_change_password: uMustChangePwd,
       }),
     onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-users"] });
-      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+      void invalidateRbacUsers(queryClient);
       setUserModalOpen(false);
       showFeedback("ok", `Pengguna "${created.username}" berhasil dibuat.`);
     },
@@ -172,8 +172,7 @@ export const UsersAndRbacScreen: React.FC = () => {
       };
     }) => api.userUpdate(id, data),
     onSuccess: (updated) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-users"] });
-      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+      void invalidateRbacUsers(queryClient);
       setUserModalOpen(false);
       showFeedback(
         "ok",
@@ -193,7 +192,7 @@ export const UsersAndRbacScreen: React.FC = () => {
         is_active: !u.is_active,
       }),
     onSuccess: (updated) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-users"] });
+      void invalidateRbacUsers(queryClient);
       showFeedback(
         "ok",
         `Akun "${updated.username}" sekarang ${
@@ -212,7 +211,7 @@ export const UsersAndRbacScreen: React.FC = () => {
       });
     },
     onSuccess: (updated) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-users"] });
+      void invalidateRbacUsers(queryClient);
       setResetTarget(null);
       setResetPassword("");
       setResetConfirm("");
@@ -232,7 +231,7 @@ export const UsersAndRbacScreen: React.FC = () => {
         permission_ids: rPermIds,
       }),
     onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+      void invalidateRbacUsers(queryClient);
       setRoleModalOpen(false);
       showFeedback("ok", `Role "${created.name}" berhasil dibuat.`);
     },
@@ -249,8 +248,7 @@ export const UsersAndRbacScreen: React.FC = () => {
       });
     },
     onSuccess: (updated) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
-      queryClient.invalidateQueries({ queryKey: ["rbac-users"] });
+      void invalidateRbacUsers(queryClient);
       setRoleModalOpen(false);
       showFeedback("ok", `Role "${updated.name}" berhasil diperbarui.`);
     },
@@ -260,7 +258,7 @@ export const UsersAndRbacScreen: React.FC = () => {
   const deleteRoleMutation = useMutation({
     mutationFn: (role: RoleWithPermissions) => api.roleDelete(role.id),
     onSuccess: (_res, role) => {
-      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+      void invalidateRbacUsers(queryClient);
       showFeedback("ok", `Role "${role.name}" berhasil dihapus.`);
     },
     onError: (err) => showFeedback("err", String(err)),

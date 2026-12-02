@@ -15,7 +15,7 @@ use crate::services::fifo::{
     deplete_fifo, deplete_specific_batch, FifoAllocation, FifoDepletionResult,
 };
 use crate::services::{
-    checked_add_dec, checked_div_dec, checked_mul_dec, validate_numeric_18_2,
+    checked_add_dec, checked_div_dec, checked_mul_dec, validate_max_chars, validate_numeric_18_2,
     validate_numeric_18_4,
 };
 
@@ -67,7 +67,7 @@ async fn validate_active_location(
     location_id: Uuid,
     label: &str,
 ) -> Result<(), AppError> {
-    let row = sqlx::query("SELECT is_active FROM storage_locations WHERE id = $1")
+    let row = sqlx::query("SELECT is_active FROM storage_locations WHERE id = $1 FOR SHARE")
         .bind(location_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -217,11 +217,17 @@ pub async fn create_receipt(
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref name) = supplier_name {
+        validate_max_chars(name, 150, "Supplier name")?;
+    }
     let supplier_contact = data
         .supplier_contact
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref contact) = supplier_contact {
+        validate_max_chars(contact, 100, "Supplier contact")?;
+    }
 
     if matches!(payment_type.as_str(), "CREDIT" | "PARTIAL") && supplier_name.is_none() {
         return Err(AppError::Validation(
@@ -299,11 +305,7 @@ pub async fn create_receipt(
             }
         };
 
-        if batch_number.len() > 100 {
-            return Err(AppError::Validation(
-                "Batch number cannot exceed 100 characters".to_string(),
-            ));
-        }
+        validate_max_chars(&batch_number, 100, "Batch number")?;
 
         if !seen_batches.insert((item.product_id, batch_number.clone())) {
             return Err(AppError::Validation(format!(
@@ -597,6 +599,7 @@ pub async fn create_issue(
             "Issue reason cannot be empty".to_string(),
         ));
     }
+    validate_max_chars(&reason, 150, "Issue reason")?;
 
     let notes = data
         .notes
@@ -813,6 +816,7 @@ pub async fn create_adjustment(
             "Adjustment reason cannot be empty".to_string(),
         ));
     }
+    validate_max_chars(&reason, 150, "Adjustment reason")?;
 
     let notes = data
         .notes
@@ -877,11 +881,7 @@ pub async fn create_adjustment(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| generate_doc_number("ADJB"));
 
-            if batch_number.len() > 100 {
-                return Err(AppError::Validation(
-                    "Batch number cannot exceed 100 characters".to_string(),
-                ));
-            }
+            validate_max_chars(&batch_number, 100, "Batch number")?;
 
             if !seen_in_batches.insert((item.product_id, batch_number.clone())) {
                 return Err(AppError::Validation(format!(
@@ -928,6 +928,9 @@ pub async fn create_adjustment(
                 .as_deref()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            if let Some(ref bn) = specific_batch_number {
+                validate_max_chars(bn, 100, "Batch number")?;
+            }
 
             prepared_items.push(PreparedAdjustmentItem {
                 original_index: idx,
@@ -1264,8 +1267,16 @@ pub async fn create_transfer(
         .filter(|s| !s.is_empty());
 
     let mut tx = pool.begin().await?;
-    validate_active_location(&mut tx, data.from_location_id, "Source").await?;
-    validate_active_location(&mut tx, data.to_location_id, "Destination").await?;
+    // Canonical lock ordering on storage_locations to prevent AB-BA deadlocks
+    // between opposite-direction transfers (A->B vs B->A) and location_delete/location_update.
+    let mut loc_checks = [
+        (data.from_location_id, "Source"),
+        (data.to_location_id, "Destination"),
+    ];
+    loc_checks.sort_by_key(|(id, _)| *id);
+    for (loc_id, label) in loc_checks {
+        validate_active_location(&mut tx, loc_id, label).await?;
+    }
     let username = fetch_username(&mut tx, user_id).await?;
 
     let mut prepared_items = Vec::with_capacity(data.items.len());
@@ -1333,7 +1344,8 @@ pub async fn create_transfer(
     .fetch_one(&mut *tx)
     .await?;
 
-    for (idx, item) in prepared_items.iter().enumerate() {
+    let mut transfer_item_ids = Vec::with_capacity(prepared_items.len());
+    for item in &prepared_items {
         let transfer_item_id: Uuid = sqlx::query_scalar(
             r#"
             INSERT INTO stock_transfer_items (
@@ -1353,6 +1365,14 @@ pub async fn create_transfer(
         .bind(item.qty_base)
         .fetch_one(&mut *tx)
         .await?;
+        transfer_item_ids.push(transfer_item_id);
+    }
+
+    // Iterate in canonical (product_id, original_index) order when inserting destination batches
+    // so concurrent multi-item transfers from distinct sources cannot deadlock on unique index checks.
+    for &idx in &lock_order {
+        let item = &prepared_items[idx];
+        let transfer_item_id = transfer_item_ids[idx];
 
         let fifo_res = depletion_results[idx]
             .as_ref()
@@ -1368,7 +1388,7 @@ pub async fn create_transfer(
             .fetch_one(&mut *tx)
             .await?;
 
-            let dest_batch_number = if !exists_at_dest {
+            let mut dest_batch_number = if !exists_at_dest {
                 alloc.batch_number.clone()
             } else {
                 let suffix = format!("-TRF-{}", Uuid::new_v4().simple().to_string()[..6].to_uppercase());
@@ -1377,28 +1397,47 @@ pub async fn create_transfer(
                 format!("{}{}", prefix, suffix)
             };
 
-            let dest_batch_id: Uuid = sqlx::query_scalar(
-                r#"
-                INSERT INTO inventory_batches (
-                    product_id, location_id, batch_number, received_at, expiry_date,
-                    initial_qty_base, remaining_qty_base, unit_cost_base,
-                    source_type, source_id, notes
+            let mut dest_batch_id_opt: Option<Uuid> = None;
+            for _attempt in 0..16 {
+                dest_batch_id_opt = sqlx::query_scalar(
+                    r#"
+                    INSERT INTO inventory_batches (
+                        product_id, location_id, batch_number, received_at, expiry_date,
+                        initial_qty_base, remaining_qty_base, unit_cost_base,
+                        source_type, source_id, notes
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $6, $7, 'TRANSFER', $8, $9)
+                    ON CONFLICT (product_id, location_id, batch_number) DO NOTHING
+                    RETURNING id
+                    "#,
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $6, $7, 'TRANSFER', $8, $9)
-                RETURNING id
-                "#,
-            )
-            .bind(item.product_id)
-            .bind(data.to_location_id)
-            .bind(&dest_batch_number)
-            .bind(alloc.received_at)
-            .bind(alloc.expiry_date)
-            .bind(alloc.qty_base_allocated)
-            .bind(alloc.unit_cost_base)
-            .bind(transfer_id)
-            .bind(&notes)
-            .fetch_one(&mut *tx)
-            .await?;
+                .bind(item.product_id)
+                .bind(data.to_location_id)
+                .bind(&dest_batch_number)
+                .bind(alloc.received_at)
+                .bind(alloc.expiry_date)
+                .bind(alloc.qty_base_allocated)
+                .bind(alloc.unit_cost_base)
+                .bind(transfer_id)
+                .bind(&notes)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+                if dest_batch_id_opt.is_some() {
+                    break;
+                }
+
+                let suffix = format!("-TRF-{}", Uuid::new_v4().simple().to_string()[..6].to_uppercase());
+                let max_prefix_len = 100usize.saturating_sub(suffix.len());
+                let prefix: String = alloc.batch_number.chars().take(max_prefix_len).collect();
+                dest_batch_number = format!("{}{}", prefix, suffix);
+            }
+
+            let dest_batch_id = dest_batch_id_opt.ok_or_else(|| {
+                AppError::Database(
+                    "Failed to allocate unique destination batch number during transfer".to_string(),
+                )
+            })?;
 
             sqlx::query(
                 r#"

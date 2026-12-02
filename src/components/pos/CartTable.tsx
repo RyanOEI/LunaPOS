@@ -1,6 +1,7 @@
 import React from "react";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import type { ProductUnitDetail } from "../../types/master";
+import { computeNeededBaseByProduct, isOverStock } from "./cartLogic";
 import { calcLineGross, formatCurrency, roundQty, subMoney } from "./money";
 
 export interface CartItem {
@@ -69,6 +70,8 @@ export const CartTable: React.FC<CartTableProps> = ({
     );
   }
 
+  const neededBaseByProduct = computeNeededBaseByProduct(items);
+
   return (
     <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900">
       <table className="w-full text-left border-collapse">
@@ -92,8 +95,8 @@ export const CartTable: React.FC<CartTableProps> = ({
               0,
               subMoney(lineGross, item.discount_amount)
             );
-            const neededBase = item.qty_input * item.factor_to_base;
-            const overStock = neededBase > item.available_qty_base;
+            const neededBase = neededBaseByProduct.get(item.product_id) ?? 0;
+            const overStock = isOverStock(neededBase, item.available_qty_base);
 
             return (
               <tr
@@ -230,6 +233,7 @@ export const CartTable: React.FC<CartTableProps> = ({
                     <input
                       type="number"
                       min="0"
+                      max={item.discount_mode === "PCT" ? 100 : undefined}
                       step="any"
                       disabled={!canDiscount}
                       value={item.discount_raw}

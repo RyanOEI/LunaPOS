@@ -30,7 +30,7 @@ export const LedgerDetailModal: React.FC<LedgerDetailModalProps> = ({
 
   const handlePrintPayment = async (paymentId: string) => {
     try {
-      const res = await api.arApPrintReceipt(paymentId, 80);
+      const res = await api.arApPrintReceipt(paymentId, null);
       setReceiptPreview(res.receipt_text);
       setPrintStatus(res.message);
     } catch (e) {

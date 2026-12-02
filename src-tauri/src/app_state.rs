@@ -3,7 +3,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::RwLock;
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::models::auth::{AuthSession, DatabaseProfile};
@@ -61,52 +62,139 @@ impl AppState {
         *guard = session;
     }
 
-    pub async fn require_permission(&self, code: &str) -> Result<AuthSession, AppError> {
-        let guard = self.current_session.read().await;
-        match guard.as_ref() {
-            Some(session) => {
-                // Super Admin has all permissions
-                if session.role_name == "Super Admin" {
-                    return Ok(session.clone());
-                }
+    pub async fn revalidate_session(&self) -> Result<AuthSession, AppError> {
+        let session = {
+            let guard = self.current_session.read().await;
+            guard
+                .clone()
+                .ok_or_else(|| AppError::Auth("No active session. Please log in.".to_string()))?
+        };
 
-                if session.permissions.iter().any(|p| p.eq_ignore_ascii_case(code)) {
-                    Ok(session.clone())
-                } else {
-                    Err(AppError::PermissionDenied(format!(
-                        "User '{}' does not have required permission '{}'",
-                        session.username, code
-                    )))
-                }
-            }
-            None => Err(AppError::Auth("No active session. Please log in.".to_string())),
+        let pool_opt = {
+            let guard = self.pool.read().await;
+            guard.clone()
+        };
+
+        let Some(pool) = pool_opt else {
+            return Ok(session);
+        };
+
+        let user_row = sqlx::query(
+            r#"
+            SELECT u.username, u.full_name, u.role_id, u.is_active, u.must_change_password,
+                   r.name AS role_name
+            FROM users u
+            JOIN roles r ON r.id = u.role_id
+            WHERE u.id = $1
+            "#,
+        )
+        .bind(session.user_id)
+        .fetch_optional(&pool)
+        .await?;
+
+        let Some(row) = user_row else {
+            self.set_session(None).await;
+            return Err(AppError::Auth(
+                "Akun pengguna tidak ditemukan. Silakan login kembali.".to_string(),
+            ));
+        };
+
+        let is_active: bool = row.get("is_active");
+        if !is_active {
+            self.set_session(None).await;
+            return Err(AppError::Auth(
+                "Akun Anda telah dinonaktifkan. Hubungi administrator.".to_string(),
+            ));
+        }
+
+        let role_id: Uuid = row.get("role_id");
+        let role_name: String = row.get("role_name");
+        let username: String = row.get("username");
+        let full_name: String = row.get("full_name");
+        let must_change_password: bool = row.get("must_change_password");
+
+        let permissions: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT p.code
+            FROM permissions p
+            JOIN role_permissions rp ON rp.permission_id = p.id
+            WHERE rp.role_id = $1
+            ORDER BY p.code ASC
+            "#,
+        )
+        .bind(role_id)
+        .fetch_all(&pool)
+        .await?;
+
+        let refreshed = AuthSession {
+            user_id: session.user_id,
+            username,
+            full_name,
+            role_id,
+            role_name,
+            permissions,
+            must_change_password,
+        };
+
+        if refreshed.username != session.username
+            || refreshed.full_name != session.full_name
+            || refreshed.role_id != session.role_id
+            || refreshed.role_name != session.role_name
+            || refreshed.permissions != session.permissions
+            || refreshed.must_change_password != session.must_change_password
+        {
+            self.set_session(Some(refreshed.clone())).await;
+        }
+
+        Ok(refreshed)
+    }
+
+    pub async fn refresh_session_if_present(&self) -> Option<AuthSession> {
+        self.revalidate_session().await.ok()
+    }
+
+    pub async fn require_permission(&self, code: &str) -> Result<AuthSession, AppError> {
+        let session = self.revalidate_session().await?;
+
+        // Super Admin has all permissions
+        if session.role_name == "Super Admin" {
+            return Ok(session);
+        }
+
+        if session
+            .permissions
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(code))
+        {
+            Ok(session)
+        } else {
+            Err(AppError::PermissionDenied(format!(
+                "User '{}' does not have required permission '{}'",
+                session.username, code
+            )))
         }
     }
 
     pub async fn require_any_permission(&self, codes: &[&str]) -> Result<AuthSession, AppError> {
-        let guard = self.current_session.read().await;
-        match guard.as_ref() {
-            Some(session) => {
-                if session.role_name == "Super Admin" {
-                    return Ok(session.clone());
-                }
+        let session = self.revalidate_session().await?;
 
-                if codes.iter().any(|code| {
-                    session
-                        .permissions
-                        .iter()
-                        .any(|p| p.eq_ignore_ascii_case(code))
-                }) {
-                    Ok(session.clone())
-                } else {
-                    Err(AppError::PermissionDenied(format!(
-                        "User '{}' does not have any of required permissions [{}]",
-                        session.username,
-                        codes.join(", ")
-                    )))
-                }
-            }
-            None => Err(AppError::Auth("No active session. Please log in.".to_string())),
+        if session.role_name == "Super Admin" {
+            return Ok(session);
+        }
+
+        if codes.iter().any(|code| {
+            session
+                .permissions
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(code))
+        }) {
+            Ok(session)
+        } else {
+            Err(AppError::PermissionDenied(format!(
+                "User '{}' does not have any of required permissions [{}]",
+                session.username,
+                codes.join(", ")
+            )))
         }
     }
 }

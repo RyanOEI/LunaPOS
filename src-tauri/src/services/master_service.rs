@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use rust_decimal::Decimal;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -11,7 +11,7 @@ use crate::models::master::{
 use crate::services::unit_resolver::{
     resolve_and_validate_units, validate_stock_threshold_units,
 };
-use crate::services::{validate_numeric_18_2, validate_numeric_18_4};
+use crate::services::{validate_max_chars, validate_numeric_18_2, validate_numeric_18_4};
 
 const DEFAULT_POS_LOCK_KEY: i64 = 0x4C55_4E41_504F_5301;
 
@@ -33,9 +33,7 @@ pub async fn category_create(pool: &PgPool, data: CategoryInput) -> Result<Categ
     if name.is_empty() {
         return Err(AppError::Validation("Category name cannot be empty".to_string()));
     }
-    if name.len() > 120 {
-        return Err(AppError::Validation("Category name must not exceed 120 characters".to_string()));
-    }
+    validate_max_chars(name, 120, "Category name")?;
 
     let existing: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM categories WHERE LOWER(name) = LOWER($1)")
         .bind(name)
@@ -65,9 +63,7 @@ pub async fn category_update(pool: &PgPool, id: Uuid, data: CategoryInput) -> Re
     if name.is_empty() {
         return Err(AppError::Validation("Category name cannot be empty".to_string()));
     }
-    if name.len() > 120 {
-        return Err(AppError::Validation("Category name must not exceed 120 characters".to_string()));
-    }
+    validate_max_chars(name, 120, "Category name")?;
 
     let existing: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM categories WHERE LOWER(name) = LOWER($1) AND id != $2")
         .bind(name)
@@ -144,9 +140,11 @@ pub async fn unit_create(pool: &PgPool, data: UnitInput) -> Result<Unit, AppErro
     if name.is_empty() {
         return Err(AppError::Validation("Unit name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 80, "Unit name")?;
     if symbol.is_empty() {
         return Err(AppError::Validation("Unit symbol cannot be empty".to_string()));
     }
+    validate_max_chars(symbol, 20, "Unit symbol")?;
     if !VALID_MEASUREMENT_TYPES.contains(&m_type.as_str()) {
         return Err(AppError::Validation(format!(
             "Invalid measurement type '{}'. Valid types: {:?}",
@@ -193,9 +191,11 @@ pub async fn unit_update(pool: &PgPool, id: Uuid, data: UnitInput) -> Result<Uni
     if name.is_empty() {
         return Err(AppError::Validation("Unit name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 80, "Unit name")?;
     if symbol.is_empty() {
         return Err(AppError::Validation("Unit symbol cannot be empty".to_string()));
     }
+    validate_max_chars(symbol, 20, "Unit symbol")?;
     if !VALID_MEASUREMENT_TYPES.contains(&m_type.as_str()) {
         return Err(AppError::Validation(format!(
             "Invalid measurement type '{}'. Valid types: {:?}",
@@ -295,9 +295,11 @@ pub async fn location_create(pool: &PgPool, data: StorageLocationInput) -> Resul
     if name.is_empty() {
         return Err(AppError::Validation("Storage location name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 120, "Storage location name")?;
     if location_str.is_empty() {
         return Err(AppError::Validation("Physical location / rack description cannot be empty".to_string()));
     }
+    validate_max_chars(location_str, 255, "Storage location")?;
 
     let existing: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM storage_locations WHERE LOWER(name) = LOWER($1)")
         .bind(name)
@@ -322,6 +324,11 @@ pub async fn location_create(pool: &PgPool, data: StorageLocationInput) -> Resul
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(DEFAULT_POS_LOCK_KEY)
             .execute(&mut *tx)
+            .await?;
+
+        // Lock any existing default POS row in canonical ascending id order before updating
+        sqlx::query("SELECT id FROM storage_locations WHERE is_default_pos = TRUE ORDER BY id ASC FOR UPDATE")
+            .fetch_all(&mut *tx)
             .await?;
 
         // Unset any current default POS location inside transaction
@@ -353,9 +360,11 @@ pub async fn location_update(pool: &PgPool, id: Uuid, data: StorageLocationInput
     if name.is_empty() {
         return Err(AppError::Validation("Storage location name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 120, "Storage location name")?;
     if location_str.is_empty() {
         return Err(AppError::Validation("Physical location / rack description cannot be empty".to_string()));
     }
+    validate_max_chars(location_str, 255, "Storage location")?;
 
     let existing_name: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM storage_locations WHERE LOWER(name) = LOWER($1) AND id != $2")
         .bind(name)
@@ -375,13 +384,29 @@ pub async fn location_update(pool: &PgPool, id: Uuid, data: StorageLocationInput
         .execute(&mut *tx)
         .await?;
 
-    let current: StorageLocation = sqlx::query_as(
-        "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?;
+    let current: StorageLocation = if data.is_default_pos {
+        // Lock both target row and any current default POS row in canonical ascending id order
+        // to prevent AB-BA deadlocks with concurrent create_transfer (FOR SHARE in id ASC order).
+        let locked_rows: Vec<StorageLocation> = sqlx::query_as(
+            "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 OR is_default_pos = TRUE ORDER BY id ASC FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        locked_rows
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?
+    } else {
+        sqlx::query_as(
+            "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?
+    };
 
     // Safety guard: cannot unset default POS without assigning another
     if current.is_default_pos && !data.is_default_pos {
@@ -429,13 +454,19 @@ pub async fn location_set_default_pos(pool: &PgPool, id: Uuid) -> Result<(), App
         .execute(&mut *tx)
         .await?;
 
-    let loc: StorageLocation = sqlx::query_as(
-        "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 FOR UPDATE",
+    // Lock both target row and any current default POS row in canonical ascending id order
+    // to prevent AB-BA deadlocks with concurrent create_transfer (FOR SHARE in id ASC order).
+    let locked_rows: Vec<StorageLocation> = sqlx::query_as(
+        "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 OR is_default_pos = TRUE ORDER BY id ASC FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?;
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let loc = locked_rows
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?;
 
     if !loc.is_active {
         return Err(AppError::Validation(
@@ -464,11 +495,18 @@ pub async fn location_set_default_pos(pool: &PgPool, id: Uuid) -> Result<(), App
 }
 
 pub async fn location_delete(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
+    let mut tx = pool.begin().await?;
+
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(DEFAULT_POS_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+
     let loc: StorageLocation = sqlx::query_as(
-        "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1",
+        "SELECT id, name, location, description, is_default_pos, is_active, created_at, updated_at FROM storage_locations WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Storage location with ID '{}' not found", id)))?;
 
@@ -480,7 +518,7 @@ pub async fn location_delete(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
 
     let batch_count: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_batches WHERE location_id = $1")
         .bind(id)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     if batch_count > 0 {
         return Err(AppError::Validation(
@@ -490,7 +528,7 @@ pub async fn location_delete(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
 
     let sale_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sales WHERE location_id = $1")
         .bind(id)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     if sale_count > 0 {
         return Err(AppError::Validation(
@@ -498,15 +536,69 @@ pub async fn location_delete(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
         ));
     }
 
+    let receipt_count: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_receipts WHERE location_id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if receipt_count > 0 {
+        return Err(AppError::Validation(
+            "Cannot delete storage location with existing stock receipts.".to_string(),
+        ));
+    }
+
+    let issue_count: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_issues WHERE location_id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if issue_count > 0 {
+        return Err(AppError::Validation(
+            "Cannot delete storage location with existing stock issues.".to_string(),
+        ));
+    }
+
+    let adjustment_count: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_adjustments WHERE location_id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if adjustment_count > 0 {
+        return Err(AppError::Validation(
+            "Cannot delete storage location with existing stock adjustments.".to_string(),
+        ));
+    }
+
+    let transfer_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM stock_transfers WHERE from_location_id = $1 OR to_location_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if transfer_count > 0 {
+        return Err(AppError::Validation(
+            "Cannot delete storage location with existing stock transfers.".to_string(),
+        ));
+    }
+
+    let movement_count: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_movements WHERE location_id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if movement_count > 0 {
+        return Err(AppError::Validation(
+            "Cannot delete storage location with existing stock movement history.".to_string(),
+        ));
+    }
+
     let rows_affected = sqlx::query("DELETE FROM storage_locations WHERE id = $1")
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
 
     if rows_affected == 0 {
         return Err(AppError::NotFound(format!("Storage location with ID '{}' not found", id)));
     }
+
+    tx.commit().await?;
 
     Ok(())
 }
@@ -767,6 +859,73 @@ pub async fn product_list(pool: &PgPool) -> Result<Vec<ProductWithUnits>, AppErr
     Ok(result)
 }
 
+async fn validate_active_category(conn: &mut PgConnection, category_id: Uuid) -> Result<(), AppError> {
+    let row = sqlx::query("SELECT is_active FROM categories WHERE id = $1 FOR SHARE")
+        .bind(category_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    match row {
+        None => Err(AppError::Validation(format!(
+            "Category with ID '{}' does not exist",
+            category_id
+        ))),
+        Some(r) => {
+            if !r.get::<bool, _>("is_active") {
+                return Err(AppError::Validation(format!(
+                    "Category '{}' is inactive and cannot be assigned",
+                    category_id
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn validate_active_units(conn: &mut PgConnection, unit_ids: &[Uuid]) -> Result<(), AppError> {
+    let mut unique_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for &uid in unit_ids {
+        if seen.insert(uid) {
+            unique_ids.push(uid);
+        }
+    }
+    if unique_ids.is_empty() {
+        return Ok(());
+    }
+    unique_ids.sort();
+
+    let rows = sqlx::query("SELECT id, name, is_active FROM units WHERE id = ANY($1) ORDER BY id ASC FOR SHARE")
+        .bind(&unique_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+
+    let mut found: HashMap<Uuid, (String, bool)> = HashMap::with_capacity(rows.len());
+    for r in rows {
+        found.insert(r.get("id"), (r.get("name"), r.get("is_active")));
+    }
+
+    for uid in unique_ids {
+        match found.get(&uid) {
+            None => {
+                return Err(AppError::Validation(format!(
+                    "Unit with ID '{}' does not exist",
+                    uid
+                )));
+            }
+            Some((uname, is_active)) => {
+                if !is_active {
+                    return Err(AppError::Validation(format!(
+                        "Unit '{}' ({}) is inactive and cannot be assigned",
+                        uname, uid
+                    )));
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<ProductWithUnits, AppError> {
     let sku = data.sku.trim();
     let name = data.name.trim();
@@ -774,9 +933,11 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
     if sku.is_empty() {
         return Err(AppError::Validation("Product SKU cannot be empty".to_string()));
     }
+    validate_max_chars(sku, 80, "Product SKU")?;
     if name.is_empty() {
         return Err(AppError::Validation("Product name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 200, "Product name")?;
     if data.min_stock_qty < Decimal::ZERO {
         return Err(AppError::Validation("min_stock_qty cannot be negative".to_string()));
     }
@@ -788,15 +949,6 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
     validate_numeric_18_4(min_stock_qty, "min_stock_qty")?;
     validate_numeric_18_4(reorder_point_qty, "reorder_point_qty")?;
 
-    // 1. Check SKU uniqueness
-    let existing_sku: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE LOWER(sku) = LOWER($1)")
-        .bind(sku)
-        .fetch_optional(pool)
-        .await?;
-    if existing_sku.is_some() {
-        return Err(AppError::Validation(format!("Product with SKU '{}' already exists", sku)));
-    }
-
     // 2. Resolve DAG unit conversions & validate threshold units
     let resolved = resolve_and_validate_units(data.base_unit_id, &data.units)?;
     validate_stock_threshold_units(&resolved, data.min_stock_unit_id, data.reorder_point_unit_id)?;
@@ -807,13 +959,14 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
         .map(|r| (r.from_unit_id, (r.conversion_factor, r.factor_to_base)))
         .collect();
 
-    // 3. Barcode validation: duplicate in payload & in DB across all products
+    // 3. Barcode validation: length, duplicate in payload & in DB across all products
     let mut payload_barcodes = HashSet::new();
     let mut check_barcodes = Vec::new();
     for u in &data.units {
         if let Some(ref bc) = u.barcode {
             let trimmed = bc.trim();
             if !trimmed.is_empty() {
+                validate_max_chars(trimmed, 100, "Barcode")?;
                 if !payload_barcodes.insert(trimmed.to_string()) {
                     return Err(AppError::Validation(format!(
                         "Duplicate barcode '{}' found within product units payload",
@@ -825,12 +978,36 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
         }
     }
 
+    // 4. Atomic Transaction: Validate active category/units, SKU, barcodes, and insert product + product_units
+    let desc = data.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+    let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
+
+    let existing_sku: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE LOWER(sku) = LOWER($1)")
+        .bind(sku)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if existing_sku.is_some() {
+        return Err(AppError::Validation(format!("Product with SKU '{}' already exists", sku)));
+    }
+
+    validate_active_category(&mut *tx, data.category_id).await?;
+    let mut referenced_unit_ids = vec![
+        data.base_unit_id,
+        data.min_stock_unit_id,
+        data.reorder_point_unit_id,
+    ];
+    for u in &data.units {
+        referenced_unit_ids.push(u.from_unit_id);
+        referenced_unit_ids.push(u.to_unit_id);
+    }
+    validate_active_units(&mut *tx, &referenced_unit_ids).await?;
+
     if !check_barcodes.is_empty() {
         let existing_bc: Option<(String,)> = sqlx::query_as(
             "SELECT barcode FROM product_units WHERE barcode = ANY($1) LIMIT 1",
         )
         .bind(&check_barcodes)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some((conflict_bc,)) = existing_bc {
             return Err(AppError::Validation(format!(
@@ -839,10 +1016,6 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
             )));
         }
     }
-
-    // 4. Atomic Transaction: Insert product + product_units
-    let desc = data.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
-    let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
 
     let product_id: Uuid = sqlx::query_scalar(
         r#"
@@ -919,9 +1092,11 @@ pub async fn product_update(
     if sku.is_empty() {
         return Err(AppError::Validation("Product SKU cannot be empty".to_string()));
     }
+    validate_max_chars(sku, 80, "Product SKU")?;
     if name.is_empty() {
         return Err(AppError::Validation("Product name cannot be empty".to_string()));
     }
+    validate_max_chars(name, 200, "Product name")?;
     if data.min_stock_qty < Decimal::ZERO {
         return Err(AppError::Validation("min_stock_qty cannot be negative".to_string()));
     }
@@ -933,20 +1108,106 @@ pub async fn product_update(
     validate_numeric_18_4(min_stock_qty, "min_stock_qty")?;
     validate_numeric_18_4(reorder_point_qty, "reorder_point_qty")?;
 
-    // Check existing product
+    // Resolve DAG unit conversions & validate threshold units
+    let resolved = resolve_and_validate_units(data.base_unit_id, &data.units)?;
+    validate_stock_threshold_units(&resolved, data.min_stock_unit_id, data.reorder_point_unit_id)?;
+
+    let factor_map: HashMap<Uuid, (Decimal, Decimal)> = resolved
+        .into_iter()
+        .map(|r| (r.from_unit_id, (r.conversion_factor, r.factor_to_base)))
+        .collect();
+
+    // Barcode validation: length & duplicate in payload
+    let mut payload_barcodes = HashSet::new();
+    let mut check_barcodes = Vec::new();
+    for u in &data.units {
+        if let Some(ref bc) = u.barcode {
+            let trimmed = bc.trim();
+            if !trimmed.is_empty() {
+                validate_max_chars(trimmed, 100, "Barcode")?;
+                if !payload_barcodes.insert(trimmed.to_string()) {
+                    return Err(AppError::Validation(format!(
+                        "Duplicate barcode '{}' found within product units payload",
+                        trimmed
+                    )));
+                }
+                check_barcodes.push(trimmed.to_string());
+            }
+        }
+    }
+
+    // Atomic Transaction: Lock product, validate active category/units, update product + upsert product_units
+    let desc = data.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+    let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
+
     let existing: Product = sqlx::query_as(
-        "SELECT id, sku, name, description, category_id, base_unit_id, min_stock_qty, min_stock_unit_id, reorder_point_qty, reorder_point_unit_id, is_active, created_at, updated_at FROM products WHERE id = $1",
+        "SELECT id, sku, name, description, category_id, base_unit_id, min_stock_qty, min_stock_unit_id, reorder_point_qty, reorder_point_unit_id, is_active, created_at, updated_at FROM products WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("Product with ID '{}' not found", id)))?;
+
+    let reactivating = data.is_active && !existing.is_active;
+    if reactivating || data.category_id != existing.category_id {
+        validate_active_category(&mut *tx, data.category_id).await?;
+    }
+
+    let units_to_validate = if reactivating {
+        let mut all_units = vec![
+            data.base_unit_id,
+            data.min_stock_unit_id,
+            data.reorder_point_unit_id,
+        ];
+        for u in &data.units {
+            all_units.push(u.from_unit_id);
+            all_units.push(u.to_unit_id);
+        }
+        all_units
+    } else {
+        let existing_pu_rows = sqlx::query(
+            "SELECT from_unit_id, to_unit_id FROM product_units WHERE product_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut previously_referenced_units = HashSet::from([
+            existing.base_unit_id,
+            existing.min_stock_unit_id,
+            existing.reorder_point_unit_id,
+        ]);
+        for r in existing_pu_rows {
+            previously_referenced_units.insert(r.get("from_unit_id"));
+            previously_referenced_units.insert(r.get("to_unit_id"));
+        }
+
+        let mut newly_referenced_units = Vec::new();
+        for uid in [
+            data.base_unit_id,
+            data.min_stock_unit_id,
+            data.reorder_point_unit_id,
+        ] {
+            if !previously_referenced_units.contains(&uid) {
+                newly_referenced_units.push(uid);
+            }
+        }
+        for u in &data.units {
+            if !previously_referenced_units.contains(&u.from_unit_id) {
+                newly_referenced_units.push(u.from_unit_id);
+            }
+            if !previously_referenced_units.contains(&u.to_unit_id) {
+                newly_referenced_units.push(u.to_unit_id);
+            }
+        }
+        newly_referenced_units
+    };
+    validate_active_units(&mut *tx, &units_to_validate).await?;
 
     // Guard against changing base_unit_id if inventory batches exist
     if existing.base_unit_id != data.base_unit_id {
         let batch_count: i64 = sqlx::query_scalar("SELECT count(*) FROM inventory_batches WHERE product_id = $1")
             .bind(id)
-            .fetch_one(pool)
+            .fetch_one(&mut *tx)
             .await?;
         if batch_count > 0 {
             return Err(AppError::Validation(
@@ -959,46 +1220,20 @@ pub async fn product_update(
     let existing_sku: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE LOWER(sku) = LOWER($1) AND id != $2")
         .bind(sku)
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
     if existing_sku.is_some() {
         return Err(AppError::Validation(format!("Product with SKU '{}' already exists", sku)));
     }
 
-    // Resolve DAG unit conversions & validate threshold units
-    let resolved = resolve_and_validate_units(data.base_unit_id, &data.units)?;
-    validate_stock_threshold_units(&resolved, data.min_stock_unit_id, data.reorder_point_unit_id)?;
-
-    let factor_map: HashMap<Uuid, (Decimal, Decimal)> = resolved
-        .into_iter()
-        .map(|r| (r.from_unit_id, (r.conversion_factor, r.factor_to_base)))
-        .collect();
-
-    // Barcode validation in payload & in DB (excluding this product's units)
-    let mut payload_barcodes = HashSet::new();
-    let mut check_barcodes = Vec::new();
-    for u in &data.units {
-        if let Some(ref bc) = u.barcode {
-            let trimmed = bc.trim();
-            if !trimmed.is_empty() {
-                if !payload_barcodes.insert(trimmed.to_string()) {
-                    return Err(AppError::Validation(format!(
-                        "Duplicate barcode '{}' found within product units payload",
-                        trimmed
-                    )));
-                }
-                check_barcodes.push(trimmed.to_string());
-            }
-        }
-    }
-
+    // Check DB barcode conflicts (excluding this product's units)
     if !check_barcodes.is_empty() {
         let conflict: Option<(String,)> = sqlx::query_as(
             "SELECT barcode FROM product_units WHERE barcode = ANY($1) AND product_id != $2 LIMIT 1",
         )
         .bind(&check_barcodes)
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some((conflict_bc,)) = conflict {
             return Err(AppError::Validation(format!(
@@ -1007,10 +1242,6 @@ pub async fn product_update(
             )));
         }
     }
-
-    // Atomic Transaction: Update product + upsert product_units
-    let desc = data.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
-    let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
 
     sqlx::query(
         r#"

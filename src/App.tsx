@@ -1,12 +1,11 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "./lib/queryClient";
 import { useAuthStore } from "./stores/authStore";
 import { ProfileSelector } from "./components/profiles/ProfileSelector";
 import { LoginScreen } from "./components/auth/LoginScreen";
 import { MainLayout } from "./components/layout/MainLayout";
 import "./App.css";
-
-const queryClient = new QueryClient();
 
 export const AppContent: React.FC = () => {
   const { screen } = useAuthStore();

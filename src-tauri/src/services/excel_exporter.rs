@@ -258,6 +258,12 @@ pub async fn export_report_excel(
         "SALES" => {
             let f: ReportFilter = serde_json::from_value(filter)
                 .map_err(|e| AppError::Validation(format!("Invalid ReportFilter: {}", e)))?;
+            let active_pm_filter = f
+                .payment_method
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL"))
+                .map(|s| s.to_uppercase());
             let data = sales_report(pool, f).await?;
 
             // Sheet 1: Sales Summary & Invoices
@@ -266,7 +272,16 @@ pub async fn export_report_excel(
                 ws.set_name("Sales Summary").map_err(map_xlsx)?;
                 write_banner(ws, &styles, store_name, "Laporan Penjualan (Sales Report)", 11)?;
 
-                // KPI summary rows (rows 3..5)
+                if let Some(ref pm) = active_pm_filter {
+                    let note = format!(
+                        "Filter Metode Bayar: {} — KPI & tabel faktur menampilkan total penuh faktur yang memuat {}; sheet 'By Payment Method' menampilkan nominal khusus leg {}.",
+                        pm, pm, pm
+                    );
+                    ws.write_string_with_format(2, 0, &note, &styles.subtitle)
+                        .map_err(map_xlsx)?;
+                }
+
+                // KPI summary rows (row 3)
                 ws.write_string_with_format(3, 0, "Total Transaksi", &styles.kpi_label).map_err(map_xlsx)?;
                 ws.write_number_with_format(3, 1, data.total_sales_count as f64, &styles.kpi_num).map_err(map_xlsx)?;
                 ws.write_string_with_format(3, 2, "Omzet Kotor", &styles.kpi_label).map_err(map_xlsx)?;
@@ -277,6 +292,8 @@ pub async fn export_report_excel(
                 ws.write_number_with_format(3, 7, dec_f64(data.total_net_sales), &styles.kpi_money).map_err(map_xlsx)?;
                 ws.write_string_with_format(3, 8, "Total Pajak", &styles.kpi_label).map_err(map_xlsx)?;
                 ws.write_number_with_format(3, 9, dec_f64(data.total_tax), &styles.kpi_money).map_err(map_xlsx)?;
+                ws.write_string_with_format(3, 10, "Grand Total", &styles.kpi_label).map_err(map_xlsx)?;
+                ws.write_number_with_format(3, 11, dec_f64(data.total_grand_sales), &styles.kpi_money).map_err(map_xlsx)?;
 
                 let header_row = 5u32;
                 write_headers(
@@ -388,6 +405,14 @@ pub async fn export_report_excel(
                 let ws = workbook.add_worksheet();
                 ws.set_name("By Payment Method").map_err(map_xlsx)?;
                 write_banner(ws, &styles, store_name, "Penjualan Per Metode Pembayaran", 2)?;
+                if let Some(ref pm) = active_pm_filter {
+                    let note = format!(
+                        "Filter Metode Bayar: {} (hanya menampilkan nominal leg {} setelah potongan kembalian tunai).",
+                        pm, pm
+                    );
+                    ws.write_string_with_format(2, 0, &note, &styles.subtitle)
+                        .map_err(map_xlsx)?;
+                }
                 let header_row = 3u32;
                 write_headers(ws, &styles, header_row, &["Metode Pembayaran", "Jumlah Pembayaran", "Total Nominal"])?;
                 let first_data = header_row + 1;

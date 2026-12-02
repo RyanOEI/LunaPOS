@@ -22,6 +22,7 @@ import type {
   AuditTrailData,
   AuditTrailFilter,
   AvailableHardwareDevices,
+  DetectedPrinter,
   GrossProfitReportData,
   InventoryValuationData,
   LowStockExpiryData,
@@ -130,6 +131,10 @@ export const api = {
     }),
   hardwareListDevices: () =>
     invoke<AvailableHardwareDevices>("hardware_list_devices"),
+  hardwareScanLanPrinters: (subnetPrefix?: string | null) =>
+    invoke<DetectedPrinter[]>("hardware_scan_lan_printers", {
+      subnetPrefix: subnetPrefix ?? null,
+    }),
   hardwareSaveConfig: (config: PrinterConfig) =>
     invoke<StoreSettings>("hardware_save_config", { config }),
   hardwareStartSerialScanner: (config?: PrinterConfig | null) =>
@@ -211,6 +216,11 @@ export const api = {
   posSearchProducts: (query?: string | null, locationId?: string | null) =>
     invoke<PosProductItem[]>("pos_search_products", {
       query: query || null,
+      locationId: locationId || null,
+    }),
+  posGetProductsByIds: (productIds: string[], locationId?: string | null) =>
+    invoke<PosProductItem[]>("pos_get_products_by_ids", {
+      productIds,
       locationId: locationId || null,
     }),
   posCheckout: (data: PosCheckoutInput) =>

@@ -21,6 +21,81 @@ interface GraphValidationResult {
   factorsToBase: Record<string, number>;
 }
 
+interface ScaledDec {
+  coeff: bigint;
+  scale: number;
+}
+
+const DEC_REGEX = /^([+-])?(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/;
+const MAX_NUMERIC_18_4_SCALED = 999_999_999_999_999_999n; // 99_999_999_999_999.9999 * 10^4
+const MAX_JS_NUMERIC_18_4_THRESHOLD = 100_000_000_000_000; // JS Number >= 1e14 rounds/exceeds NUMERIC(18,4) max
+
+function parseDec(input: number | string): ScaledDec | null {
+  const raw =
+    typeof input === "number"
+      ? Number.isFinite(input)
+        ? input.toString()
+        : ""
+      : input.trim();
+
+  if (!raw) return null;
+
+  const match = DEC_REGEX.exec(raw);
+  if (!match) return null;
+
+  const sign = match[1] === "-" ? -1n : 1n;
+  const mantissa = match[2];
+  const exp = match[3] ? parseInt(match[3], 10) : 0;
+
+  const dotIdx = mantissa.indexOf(".");
+  const intPart = dotIdx >= 0 ? mantissa.slice(0, dotIdx) : mantissa;
+  const fracPart = dotIdx >= 0 ? mantissa.slice(dotIdx + 1) : "";
+  const digits = `${intPart}${fracPart}`.replace(/^0+(?=\d)/, "");
+
+  let coeff = sign * BigInt(digits || "0");
+  let scale = fracPart.length - exp;
+
+  if (scale < 0) {
+    coeff *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+
+  return { coeff, scale };
+}
+
+function roundHalfEven(dec: ScaledDec, dp: number): ScaledDec {
+  if (dec.scale === dp) return dec;
+  if (dec.scale < dp) {
+    return {
+      coeff: dec.coeff * 10n ** BigInt(dp - dec.scale),
+      scale: dp,
+    };
+  }
+
+  const diff = dec.scale - dp;
+  const divisor = 10n ** BigInt(diff);
+  const quotient = dec.coeff / divisor;
+  const remainder = dec.coeff % divisor;
+  const absRem = remainder < 0n ? -remainder : remainder;
+  const half = divisor / 2n;
+
+  let rounded = quotient;
+  if (absRem > half || (absRem === half && quotient % 2n !== 0n)) {
+    rounded += dec.coeff >= 0n ? 1n : -1n;
+  }
+
+  return { coeff: rounded, scale: dp };
+}
+
+function scaled4ToNumber(coeffScaled4: bigint): number {
+  const sign = coeffScaled4 < 0n ? "-" : "";
+  const absStr = (coeffScaled4 < 0n ? -coeffScaled4 : coeffScaled4)
+    .toString()
+    .padStart(5, "0");
+  const splitIdx = absStr.length - 4;
+  return Number(`${sign}${absStr.slice(0, splitIdx)}.${absStr.slice(splitIdx)}`);
+}
+
 export function validateConversionGraph(
   baseUnitId: string,
   units: ProductUnitInput[],
@@ -49,6 +124,9 @@ export function validateConversionGraph(
   if (!baseRow || baseRow.from_unit_id !== baseUnitId || baseRow.to_unit_id !== baseUnitId) {
     return { isValid: false, error: "Baris satuan dasar harus mengarah ke dirinya sendiri", factorsToBase: {} };
   }
+  if (Number(baseRow.conversion_factor) !== 1) {
+    return { isValid: false, error: "Faktor konversi satuan dasar harus bernilai 1", factorsToBase: {} };
+  }
 
   // Check for duplicate from_unit_id
   const seenFrom = new Set<string>();
@@ -63,8 +141,8 @@ export function validateConversionGraph(
     seenFrom.add(u.from_unit_id);
   }
 
-  // Build directed graph: from_unit_id -> (to_unit_id, factor)
-  const graph = new Map<string, { to: string; factor: number }>();
+  // Build directed graph: from_unit_id -> (to_unit_id, factorScaled4)
+  const graph = new Map<string, { to: string; factorScaled4: bigint }>();
   for (const u of units) {
     if (!u.is_base_unit) {
       if (!u.to_unit_id) {
@@ -77,15 +155,22 @@ export function validateConversionGraph(
       if (!Number.isFinite(factorNum) || factorNum <= 0) {
         return { isValid: false, error: "Faktor konversi harus berupa angka lebih besar dari 0", factorsToBase: {} };
       }
-      const roundedFactor = Math.round(factorNum * 10000) / 10000;
-      if (roundedFactor <= 0 || roundedFactor > 99_999_999_999_999.9999) {
+      if (typeof u.conversion_factor === "number" && factorNum >= MAX_JS_NUMERIC_18_4_THRESHOLD) {
         return { isValid: false, error: "Faktor konversi di luar batas presisi (0.0001 - 99.999.999.999.999,9999)", factorsToBase: {} };
       }
-      graph.set(u.from_unit_id, { to: u.to_unit_id, factor: roundedFactor });
+      const parsed = parseDec(u.conversion_factor);
+      if (!parsed) {
+        return { isValid: false, error: "Faktor konversi harus berupa angka lebih besar dari 0", factorsToBase: {} };
+      }
+      const roundedFactorScaled4 = roundHalfEven(parsed, 4).coeff;
+      if (roundedFactorScaled4 <= 0n || roundedFactorScaled4 > MAX_NUMERIC_18_4_SCALED) {
+        return { isValid: false, error: "Faktor konversi di luar batas presisi (0.0001 - 99.999.999.999.999,9999)", factorsToBase: {} };
+      }
+      graph.set(u.from_unit_id, { to: u.to_unit_id, factorScaled4: roundedFactorScaled4 });
     }
   }
 
-  // Traverse each unit to baseUnitId
+  // Traverse each unit to baseUnitId using exact BigInt arithmetic + Banker's rounding (half-to-even)
   const factorsToBase: Record<string, number> = {
     [baseUnitId]: 1,
   };
@@ -94,7 +179,8 @@ export function validateConversionGraph(
     if (u.is_base_unit) continue;
 
     let current = u.from_unit_id;
-    let factorAcc = 1;
+    let accCoeff = 1n;
+    let accScale = 0;
     const visited = new Set<string>();
     visited.add(current);
 
@@ -120,12 +206,13 @@ export function validateConversionGraph(
       }
 
       visited.add(edge.to);
-      factorAcc *= edge.factor;
+      accCoeff *= edge.factorScaled4;
+      accScale += 4;
       current = edge.to;
     }
 
-    const roundedTotal = Math.round(factorAcc * 10000) / 10000;
-    if (!Number.isFinite(roundedTotal) || roundedTotal <= 0 || roundedTotal > 99_999_999_999_999.9999) {
+    const roundedTotalScaled4 = roundHalfEven({ coeff: accCoeff, scale: accScale }, 4).coeff;
+    if (roundedTotalScaled4 <= 0n || roundedTotalScaled4 > MAX_NUMERIC_18_4_SCALED) {
       return {
         isValid: false,
         error: "Hasil konversi ke satuan dasar di luar batas presisi NUMERIC(18,4)",
@@ -133,7 +220,7 @@ export function validateConversionGraph(
       };
     }
 
-    factorsToBase[u.from_unit_id] = roundedTotal;
+    factorsToBase[u.from_unit_id] = scaled4ToNumber(roundedTotalScaled4);
   }
 
   return { isValid: true, error: null, factorsToBase };

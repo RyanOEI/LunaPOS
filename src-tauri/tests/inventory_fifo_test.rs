@@ -1854,3 +1854,881 @@ async fn test_tier2_warehouse_preround_overflow_and_concurrent_deadlock_preventi
 
     teardown_test_db(pool, profile, test_db_name).await;
 }
+
+#[tokio::test]
+async fn test_location_delete_vs_warehouse_and_pos_concurrency_races() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+    let admin_id = get_admin_user_id(&pool).await;
+
+    let cat = category_create(
+        &pool,
+        CategoryInput {
+            name: "Race Cat".to_string(),
+            description: None,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let u_pcs = unit_create(
+        &pool,
+        UnitInput {
+            name: "Piece Race".to_string(),
+            symbol: "PcsR".to_string(),
+            measurement_type: "COUNT".to_string(),
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let prod = product_create(
+        &pool,
+        ProductCreateInput {
+            sku: "RACE-LOC-001".to_string(),
+            name: "Race Location Product".to_string(),
+            description: None,
+            category_id: cat.id,
+            base_unit_id: u_pcs.id,
+            min_stock_qty: dec!(1),
+            min_stock_unit_id: u_pcs.id,
+            reorder_point_qty: dec!(2),
+            reorder_point_unit_id: u_pcs.id,
+            units: vec![ProductUnitInput {
+                id: None,
+                from_unit_id: u_pcs.id,
+                to_unit_id: u_pcs.id,
+                conversion_factor: dec!(1),
+                barcode: None,
+                selling_price: dec!(1000),
+                is_base_unit: true,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let base_pu_id = prod.units[0].id;
+
+    let src_loc = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Race Source Warehouse".to_string(),
+            location: "Rack Src".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Seed 100 units at src_loc for transfer races
+    create_receipt(
+        &pool,
+        StockReceiptInput {
+            supplier_name: Some("Race Supplier".to_string()),
+            supplier_contact: None,
+            location_id: src_loc.id,
+            payment_type: "CASH".to_string(),
+            due_date: None,
+            paid_amount: dec!(0),
+            notes: None,
+            items: vec![StockReceiptItemInput {
+                product_id: prod.product.id,
+                product_unit_id: base_pu_id,
+                unit_id: u_pcs.id,
+                qty_input: dec!(100),
+                unit_cost_input: dec!(500),
+                batch_number: "RACE-SRC-B1".to_string(),
+                expiry_date: None,
+            }],
+        },
+        admin_id,
+    )
+    .await
+    .unwrap();
+
+    const ROUNDS: usize = 25;
+
+    // 1. Race location_delete vs create_receipt (25 barrier-synchronized rounds)
+    for round in 0..ROUNDS {
+        let target = location_create(
+            &pool,
+            StorageLocationInput {
+                name: format!("Race Receipt Loc {}", round),
+                location: format!("Rack Rec {}", round),
+                description: None,
+                is_default_pos: false,
+                is_active: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let tid = target.id;
+        let del_handle = tokio::spawn(async move {
+            b1.wait().await;
+            location_delete(&p1, tid).await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let rec_handle = tokio::spawn(async move {
+            b2.wait().await;
+            create_receipt(
+                &p2,
+                StockReceiptInput {
+                    supplier_name: Some("Concurrent Supplier".to_string()),
+                    supplier_contact: None,
+                    location_id: tid,
+                    payment_type: "CASH".to_string(),
+                    due_date: None,
+                    paid_amount: dec!(0),
+                    notes: None,
+                    items: vec![StockReceiptItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(5),
+                        unit_cost_input: dec!(500),
+                        batch_number: format!("RACE-REC-{}", round),
+                        expiry_date: None,
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let del_res = del_handle.await.unwrap();
+        let rec_res = rec_handle.await.unwrap();
+        assert!(
+            !matches!(del_res, Err(AppError::Database(_)))
+                && !matches!(rec_res, Err(AppError::Database(_))),
+            "Round {}: raw AppError::Database detected: del={:?}, receipt={:?}",
+            round,
+            del_res,
+            rec_res
+        );
+        match (&del_res, &rec_res) {
+            (Ok(()), Err(AppError::NotFound(_))) => {}
+            (Err(AppError::Validation(_)), Ok(_)) => {}
+            _ => panic!(
+                "Round {}: unexpected race outcome: del={:?}, receipt={:?}",
+                round, del_res, rec_res
+            ),
+        }
+    }
+
+    // 2. Race location_delete vs create_transfer (to_location_id = target, 25 rounds)
+    for round in 0..ROUNDS {
+        let target = location_create(
+            &pool,
+            StorageLocationInput {
+                name: format!("Race Transfer Loc {}", round),
+                location: format!("Rack Trf {}", round),
+                description: None,
+                is_default_pos: false,
+                is_active: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let tid = target.id;
+        let del_handle = tokio::spawn(async move {
+            b1.wait().await;
+            location_delete(&p1, tid).await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let src_id = src_loc.id;
+        let trf_handle = tokio::spawn(async move {
+            b2.wait().await;
+            create_transfer(
+                &p2,
+                StockTransferInput {
+                    from_location_id: src_id,
+                    to_location_id: tid,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let del_res = del_handle.await.unwrap();
+        let trf_res = trf_handle.await.unwrap();
+        assert!(
+            !matches!(del_res, Err(AppError::Database(_)))
+                && !matches!(trf_res, Err(AppError::Database(_))),
+            "Round {}: raw AppError::Database detected: del={:?}, transfer={:?}",
+            round,
+            del_res,
+            trf_res
+        );
+        match (&del_res, &trf_res) {
+            (Ok(()), Err(AppError::NotFound(_))) => {}
+            (Err(AppError::Validation(_)), Ok(_)) => {}
+            _ => panic!(
+                "Round {}: unexpected race outcome: del={:?}, transfer={:?}",
+                round, del_res, trf_res
+            ),
+        }
+    }
+
+    // 3a. Race location_delete vs pos_service::checkout on empty target (25 rounds)
+    for round in 0..ROUNDS {
+        let target = location_create(
+            &pool,
+            StorageLocationInput {
+                name: format!("Race POS Del Loc {}", round),
+                location: format!("Rack POS-D {}", round),
+                description: None,
+                is_default_pos: false,
+                is_active: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let tid = target.id;
+        let del_handle = tokio::spawn(async move {
+            b1.wait().await;
+            location_delete(&p1, tid).await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let pos_handle = tokio::spawn(async move {
+            b2.wait().await;
+            pos_service::checkout(
+                &p2,
+                PosCheckoutInput {
+                    location_id: tid,
+                    customer_name: None,
+                    customer_phone: None,
+                    invoice_discount: dec!(0),
+                    due_date: None,
+                    notes: None,
+                    items: vec![PosCheckoutItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                        unit_price: dec!(1000),
+                        discount_amount: dec!(0),
+                    }],
+                    payments: vec![PosPaymentInput {
+                        payment_method: "CASH".to_string(),
+                        amount: dec!(1000),
+                        reference_number: None,
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let del_res = del_handle.await.unwrap();
+        let pos_res = pos_handle.await.unwrap();
+        assert!(
+            !matches!(del_res, Err(AppError::Database(_)))
+                && !matches!(pos_res, Err(AppError::Database(_))),
+            "Round {}: raw AppError::Database detected: del={:?}, checkout={:?}",
+            round,
+            del_res,
+            pos_res
+        );
+        match (&del_res, &pos_res) {
+            (Ok(()), Err(AppError::NotFound(_)) | Err(AppError::Validation(_))) => {}
+            (Err(AppError::Validation(_)), Ok(_)) => {}
+            _ => panic!(
+                "Round {}: unexpected race outcome: del={:?}, checkout={:?}",
+                round, del_res, pos_res
+            ),
+        }
+    }
+
+    // 3b. Race location_update(is_active = false) vs pos_service::checkout on stocked location (25 rounds)
+    for round in 0..ROUNDS {
+        let target = location_create(
+            &pool,
+            StorageLocationInput {
+                name: format!("Race POS Deact Loc {}", round),
+                location: format!("Rack POS-U {}", round),
+                description: None,
+                is_default_pos: false,
+                is_active: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+        create_receipt(
+            &pool,
+            StockReceiptInput {
+                supplier_name: Some("POS Race Supplier".to_string()),
+                supplier_contact: None,
+                location_id: target.id,
+                payment_type: "CASH".to_string(),
+                due_date: None,
+                paid_amount: dec!(0),
+                notes: None,
+                items: vec![StockReceiptItemInput {
+                    product_id: prod.product.id,
+                    product_unit_id: base_pu_id,
+                    unit_id: u_pcs.id,
+                    qty_input: dec!(5),
+                    unit_cost_input: dec!(500),
+                    batch_number: format!("POS-DEACT-B-{}", round),
+                    expiry_date: None,
+                }],
+            },
+            admin_id,
+        )
+        .await
+        .unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let tid = target.id;
+        let loc_name = target.name.clone();
+        let loc_phys = target.location.clone();
+        let upd_handle = tokio::spawn(async move {
+            b1.wait().await;
+            location_update(
+                &p1,
+                tid,
+                StorageLocationInput {
+                    name: loc_name,
+                    location: loc_phys,
+                    description: None,
+                    is_default_pos: false,
+                    is_active: Some(false),
+                },
+            )
+            .await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let pos_handle = tokio::spawn(async move {
+            b2.wait().await;
+            pos_service::checkout(
+                &p2,
+                PosCheckoutInput {
+                    location_id: tid,
+                    customer_name: None,
+                    customer_phone: None,
+                    invoice_discount: dec!(0),
+                    due_date: None,
+                    notes: None,
+                    items: vec![PosCheckoutItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                        unit_price: dec!(1000),
+                        discount_amount: dec!(0),
+                    }],
+                    payments: vec![PosPaymentInput {
+                        payment_method: "CASH".to_string(),
+                        amount: dec!(1000),
+                        reference_number: None,
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let upd_res = upd_handle.await.unwrap();
+        let pos_res = pos_handle.await.unwrap();
+        assert!(
+            !matches!(upd_res, Err(AppError::Database(_)))
+                && !matches!(pos_res, Err(AppError::Database(_))),
+            "Round {}: raw AppError::Database detected: upd={:?}, checkout={:?}",
+            round,
+            upd_res,
+            pos_res
+        );
+        match (&upd_res, &pos_res) {
+            (Ok(_), Err(AppError::Validation(_))) => {}
+            (Ok(_), Ok(_)) => {}
+            _ => panic!(
+                "Round {}: unexpected update vs checkout race outcome: upd={:?}, checkout={:?}",
+                round, upd_res, pos_res
+            ),
+        }
+    }
+
+    // 4. Opposite-direction transfers (A->B and B->A) concurrent with location_update (25 rounds)
+    // Verifies canonical UUID lock ordering on storage_locations prevents AB-BA deadlocks.
+    let loc_a = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Canonical Loc A".to_string(),
+            location: "Rack CA".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+    let loc_b = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Canonical Loc B".to_string(),
+            location: "Rack CB".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    for (loc, tag) in [(&loc_a, "A"), (&loc_b, "B")] {
+        create_receipt(
+            &pool,
+            StockReceiptInput {
+                supplier_name: Some("Canonical Supplier".to_string()),
+                supplier_contact: None,
+                location_id: loc.id,
+                payment_type: "CASH".to_string(),
+                due_date: None,
+                paid_amount: dec!(0),
+                notes: None,
+                items: vec![StockReceiptItemInput {
+                    product_id: prod.product.id,
+                    product_unit_id: base_pu_id,
+                    unit_id: u_pcs.id,
+                    qty_input: dec!(100),
+                    unit_cost_input: dec!(500),
+                    batch_number: format!("CAN-{}", tag),
+                    expiry_date: None,
+                }],
+            },
+            admin_id,
+        )
+        .await
+        .unwrap();
+    }
+
+    for round in 0..ROUNDS {
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let a_id = loc_a.id;
+        let b_id = loc_b.id;
+        let t_ab = tokio::spawn(async move {
+            b1.wait().await;
+            create_transfer(
+                &p1,
+                StockTransferInput {
+                    from_location_id: a_id,
+                    to_location_id: b_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let t_ba = tokio::spawn(async move {
+            b2.wait().await;
+            create_transfer(
+                &p2,
+                StockTransferInput {
+                    from_location_id: b_id,
+                    to_location_id: a_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p3 = pool.clone();
+        let b3 = barrier.clone();
+        let b_name = loc_b.name.clone();
+        let b_phys = loc_b.location.clone();
+        let upd_b = tokio::spawn(async move {
+            b3.wait().await;
+            location_update(
+                &p3,
+                b_id,
+                StorageLocationInput {
+                    name: b_name,
+                    location: b_phys,
+                    description: Some(format!("Round {}", round)),
+                    is_default_pos: false,
+                    is_active: Some(true),
+                },
+            )
+            .await
+        });
+
+        let res_ab = t_ab.await.unwrap();
+        let res_ba = t_ba.await.unwrap();
+        let res_upd = upd_b.await.unwrap();
+        assert!(
+            res_ab.is_ok() && res_ba.is_ok() && res_upd.is_ok(),
+            "Round {}: canonical lock ordering failed / deadlocked: ab={:?}, ba={:?}, upd={:?}",
+            round,
+            res_ab,
+            res_ba,
+            res_upd
+        );
+    }
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}
+
+#[tokio::test]
+async fn test_default_pos_switch_vs_create_transfer_no_deadlock() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+    let admin_id = get_admin_user_id(&pool).await;
+
+    let cat = category_create(
+        &pool,
+        CategoryInput {
+            name: "Deadlock Repro Cat".to_string(),
+            description: None,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let u_pcs = unit_create(
+        &pool,
+        UnitInput {
+            name: "Piece Deadlock".to_string(),
+            symbol: "PcsD".to_string(),
+            measurement_type: "COUNT".to_string(),
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let prod = product_create(
+        &pool,
+        ProductCreateInput {
+            sku: "DLK-TEST-001".to_string(),
+            name: "Deadlock Test Product".to_string(),
+            description: None,
+            category_id: cat.id,
+            base_unit_id: u_pcs.id,
+            min_stock_qty: dec!(1),
+            min_stock_unit_id: u_pcs.id,
+            reorder_point_qty: dec!(2),
+            reorder_point_unit_id: u_pcs.id,
+            units: vec![ProductUnitInput {
+                id: None,
+                from_unit_id: u_pcs.id,
+                to_unit_id: u_pcs.id,
+                conversion_factor: dec!(1),
+                barcode: None,
+                selling_price: dec!(1000),
+                is_base_unit: true,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let base_pu_id = prod.units[0].id;
+
+    // Create two locations and sort by UUID so loc_a.id < loc_b.id deterministically.
+    let l1 = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Default Switch Loc 1".to_string(),
+            location: "Rack D1".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+    let l2 = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Default Switch Loc 2".to_string(),
+            location: "Rack D2".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let (loc_a, loc_b) = if l1.id < l2.id { (l1, l2) } else { (l2, l1) };
+    assert!(loc_a.id < loc_b.id);
+
+    // Seed ample stock at both loc_a and loc_b
+    for (loc, tag) in [(&loc_a, "A"), (&loc_b, "B")] {
+        create_receipt(
+            &pool,
+            StockReceiptInput {
+                supplier_name: Some("Deadlock Seed Supplier".to_string()),
+                supplier_contact: None,
+                location_id: loc.id,
+                payment_type: "CASH".to_string(),
+                due_date: None,
+                paid_amount: dec!(0),
+                notes: None,
+                items: vec![StockReceiptItemInput {
+                    product_id: prod.product.id,
+                    product_unit_id: base_pu_id,
+                    unit_id: u_pcs.id,
+                    qty_input: dec!(1000),
+                    unit_cost_input: dec!(500),
+                    batch_number: format!("DLK-SEED-{}", tag),
+                    expiry_date: None,
+                }],
+            },
+            admin_id,
+        )
+        .await
+        .unwrap();
+    }
+
+    const ROUNDS: usize = 55;
+
+    // 1. Race create_transfer(loc_a -> loc_b) + create_transfer(loc_b -> loc_a)
+    //    against location_set_default_pos(loc_b) when loc_a is default POS (old_default.id < new_default.id).
+    for round in 0..ROUNDS {
+        location_set_default_pos(&pool, loc_a.id).await.unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let a_id = loc_a.id;
+        let b_id = loc_b.id;
+
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let t_ab = tokio::spawn(async move {
+            b1.wait().await;
+            create_transfer(
+                &p1,
+                StockTransferInput {
+                    from_location_id: a_id,
+                    to_location_id: b_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let t_ba = tokio::spawn(async move {
+            b2.wait().await;
+            create_transfer(
+                &p2,
+                StockTransferInput {
+                    from_location_id: b_id,
+                    to_location_id: a_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p3 = pool.clone();
+        let b3 = barrier.clone();
+        let set_def = tokio::spawn(async move {
+            b3.wait().await;
+            location_set_default_pos(&p3, b_id).await
+        });
+
+        let res_ab = t_ab.await.unwrap();
+        let res_ba = t_ba.await.unwrap();
+        let res_def = set_def.await.unwrap();
+        assert!(
+            !matches!(res_ab, Err(AppError::Database(_)))
+                && !matches!(res_ba, Err(AppError::Database(_)))
+                && !matches!(res_def, Err(AppError::Database(_))),
+            "set_default_pos round {}: AppError::Database/deadlock detected: ab={:?}, ba={:?}, set_def={:?}",
+            round, res_ab, res_ba, res_def
+        );
+        assert!(
+            res_ab.is_ok() && res_ba.is_ok() && res_def.is_ok(),
+            "set_default_pos round {}: unexpected error: ab={:?}, ba={:?}, set_def={:?}",
+            round, res_ab, res_ba, res_def
+        );
+
+        let default_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM storage_locations WHERE is_default_pos = TRUE AND is_active = TRUE",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(default_count, 1, "Round {}: exactly one active default POS must exist", round);
+    }
+
+    // 2. Race create_transfer(loc_a -> loc_b) + create_transfer(loc_b -> loc_a)
+    //    against location_update(loc_b, is_default_pos = true) when loc_a is default POS (old_default.id < new_default.id).
+    for round in 0..ROUNDS {
+        location_set_default_pos(&pool, loc_a.id).await.unwrap();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let prod_id = prod.product.id;
+        let unit_id = u_pcs.id;
+        let a_id = loc_a.id;
+        let b_id = loc_b.id;
+
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let t_ab = tokio::spawn(async move {
+            b1.wait().await;
+            create_transfer(
+                &p1,
+                StockTransferInput {
+                    from_location_id: a_id,
+                    to_location_id: b_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let t_ba = tokio::spawn(async move {
+            b2.wait().await;
+            create_transfer(
+                &p2,
+                StockTransferInput {
+                    from_location_id: b_id,
+                    to_location_id: a_id,
+                    notes: None,
+                    items: vec![StockTransferItemInput {
+                        product_id: prod_id,
+                        product_unit_id: base_pu_id,
+                        unit_id,
+                        qty_input: dec!(1),
+                    }],
+                },
+                admin_id,
+            )
+            .await
+        });
+
+        let p3 = pool.clone();
+        let b3 = barrier.clone();
+        let b_name = loc_b.name.clone();
+        let b_phys = loc_b.location.clone();
+        let upd_def = tokio::spawn(async move {
+            b3.wait().await;
+            location_update(
+                &p3,
+                b_id,
+                StorageLocationInput {
+                    name: b_name,
+                    location: b_phys,
+                    description: Some(format!("Default switch update round {}", round)),
+                    is_default_pos: true,
+                    is_active: Some(true),
+                },
+            )
+            .await
+        });
+
+        let res_ab = t_ab.await.unwrap();
+        let res_ba = t_ba.await.unwrap();
+        let res_upd = upd_def.await.unwrap();
+        assert!(
+            !matches!(res_ab, Err(AppError::Database(_)))
+                && !matches!(res_ba, Err(AppError::Database(_)))
+                && !matches!(res_upd, Err(AppError::Database(_))),
+            "location_update(default=true) round {}: AppError::Database/deadlock detected: ab={:?}, ba={:?}, upd={:?}",
+            round, res_ab, res_ba, res_upd
+        );
+        assert!(
+            res_ab.is_ok() && res_ba.is_ok() && res_upd.is_ok(),
+            "location_update(default=true) round {}: unexpected error: ab={:?}, ba={:?}, upd={:?}",
+            round, res_ab, res_ba, res_upd
+        );
+
+        let default_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM storage_locations WHERE is_default_pos = TRUE AND is_active = TRUE",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(default_count, 1, "Round {}: exactly one active default POS must exist", round);
+    }
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}

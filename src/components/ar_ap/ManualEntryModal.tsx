@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FilePlus2, X } from "lucide-react";
+import { invalidateArApManual } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import type { LedgerType } from "../../types/ar_ap";
 
@@ -60,8 +61,7 @@ export const ManualEntryModal: React.FC<ManualEntryModalProps> = ({
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-list"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-kpis"] });
+      void invalidateArApManual(queryClient);
       onClose();
     },
     onError: (err) => {

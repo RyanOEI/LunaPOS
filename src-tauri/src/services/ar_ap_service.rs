@@ -12,7 +12,7 @@ use crate::models::auth::StoreSettings;
 use crate::models::pos::PosReceiptPrintResult;
 use crate::models::reports::HardwareTestResult;
 use crate::services::hardware;
-use crate::services::{checked_add_dec, validate_numeric_18_2};
+use crate::services::{checked_add_dec, escape_ilike, validate_max_chars, validate_numeric_18_2};
 
 fn generate_doc_number(prefix: &str) -> String {
     let date_part = Utc::now().format("%Y%m%d");
@@ -75,14 +75,14 @@ pub async fn list_ledgers_filtered(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
     {
-        let pat = format!("%{}%", q);
+        let pat = format!("%{}%", escape_ilike(q));
         qb.push(" AND (counterparty_name ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR COALESCE(counterparty_contact, '') ILIKE ");
+        qb.push(" ESCAPE '\\' OR COALESCE(counterparty_contact, '') ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR ledger_number ILIKE ");
+        qb.push(" ESCAPE '\\' OR ledger_number ILIKE ");
         qb.push_bind(pat);
-        qb.push(")");
+        qb.push(" ESCAPE '\\')");
     }
 
     if let Some(sd) = start_date {
@@ -183,6 +183,9 @@ pub async fn record_payment(
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref rn) = reference_number {
+        validate_max_chars(rn, 100, "Payment reference number")?;
+    }
     let notes = data
         .notes
         .as_deref()
@@ -313,6 +316,7 @@ pub async fn create_manual_ledger(
             "Counterparty name is required".to_string(),
         ));
     }
+    validate_max_chars(&counterparty_name, 150, "Counterparty name")?;
 
     let total_amount = data.total_amount.round_dp(2);
     if total_amount <= Decimal::ZERO {
@@ -336,6 +340,9 @@ pub async fn create_manual_ledger(
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref cc) = counterparty_contact {
+        validate_max_chars(cc, 100, "Counterparty contact")?;
+    }
     let notes = data
         .notes
         .as_deref()

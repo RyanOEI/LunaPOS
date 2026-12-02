@@ -13,6 +13,7 @@ import {
   UnitConversionBuilder,
   validateConversionGraph,
 } from "./UnitConversionBuilder";
+import { reconcileThresholdUnitIds } from "./productThresholdUtils";
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -61,9 +62,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setDescription(p.description || "");
       setCategoryId(p.category_id);
       setBaseUnitId(p.base_unit_id);
-      setMinStockQty(p.min_stock_qty);
+      setMinStockQty(Number(p.min_stock_qty) || 0);
       setMinStockUnitId(p.min_stock_unit_id);
-      setReorderPointQty(p.reorder_point_qty);
+      setReorderPointQty(Number(p.reorder_point_qty) || 0);
       setReorderPointUnitId(p.reorder_point_unit_id);
       setIsActive(p.is_active);
 
@@ -72,9 +73,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         id: u.id,
         from_unit_id: u.from_unit_id,
         to_unit_id: u.to_unit_id,
-        conversion_factor: u.conversion_factor,
+        conversion_factor: Number(u.conversion_factor) || 0,
         barcode: u.barcode,
-        selling_price: u.selling_price,
+        selling_price: Number(u.selling_price) || 0,
         is_base_unit: u.is_base_unit,
       }));
       setUnits(initUnits);
@@ -151,11 +152,35 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
     if (!minStockUnitId || minStockUnitId === baseUnitId) {
       setMinStockUnitId(newBaseId);
+    } else if (!nextUnits.some((u) => u.from_unit_id === minStockUnitId)) {
+      setMinStockUnitId(newBaseId);
     }
     if (!reorderPointUnitId || reorderPointUnitId === baseUnitId) {
       setReorderPointUnitId(newBaseId);
+    } else if (!nextUnits.some((u) => u.from_unit_id === reorderPointUnitId)) {
+      setReorderPointUnitId(newBaseId);
     }
   };
+
+  // Reconcile threshold unit IDs whenever units or baseUnitId change
+  useEffect(() => {
+    if (!isOpen || !baseUnitId || units.length === 0) return;
+    if (!units.some((u) => u.is_base_unit && u.from_unit_id === baseUnitId)) {
+      return;
+    }
+    const reconciled = reconcileThresholdUnitIds(
+      baseUnitId,
+      units,
+      minStockUnitId,
+      reorderPointUnitId
+    );
+    if (reconciled.minStockUnitId !== minStockUnitId) {
+      setMinStockUnitId(reconciled.minStockUnitId);
+    }
+    if (reconciled.reorderPointUnitId !== reorderPointUnitId) {
+      setReorderPointUnitId(reconciled.reorderPointUnitId);
+    }
+  }, [isOpen, baseUnitId, units, minStockUnitId, reorderPointUnitId]);
 
   // Helper to generate SKU
   const handleGenerateSku = () => {
@@ -446,6 +471,18 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 setUnits(nextUnits);
                 setIsConversionValid(isValid);
                 setConversionError(err);
+                const reconciled = reconcileThresholdUnitIds(
+                  baseUnitId,
+                  nextUnits,
+                  minStockUnitId,
+                  reorderPointUnitId
+                );
+                if (reconciled.minStockUnitId !== minStockUnitId) {
+                  setMinStockUnitId(reconciled.minStockUnitId);
+                }
+                if (reconciled.reorderPointUnitId !== reorderPointUnitId) {
+                  setReorderPointUnitId(reconciled.reorderPointUnitId);
+                }
               }}
             />
           </div>

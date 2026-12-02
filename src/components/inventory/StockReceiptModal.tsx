@@ -9,10 +9,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { invalidateStockReceipt } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import {
   addMoney,
   calcLineGross,
+  mulQty,
   roundMoney,
   roundQty,
   subMoney,
@@ -305,11 +307,7 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
     setSubmitting(true);
     try {
       const result = await api.stockReceiptCreate(payload);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["inventory-summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["inventory-batches"] }),
-        queryClient.invalidateQueries({ queryKey: ["inventory-alerts"] }),
-      ]);
+      await invalidateStockReceipt(queryClient);
 
       const locName =
         activeLocations.find((l) => l.id === locationId)?.name || "-";
@@ -506,7 +504,7 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
               const factor = Number(unitDetail?.factor_to_base || 1);
               const qtyNum = parseFloat(row.qty_input) || 0;
               const costNum = parseFloat(row.unit_cost_input) || 0;
-              const qtyBase = roundQty(roundQty(qtyNum) * factor);
+              const qtyBase = mulQty(qtyNum, factor);
               const subtotal = calcLineGross(qtyNum, costNum);
 
               return (

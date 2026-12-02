@@ -13,6 +13,9 @@ import {
   Sparkles,
   User,
 } from "lucide-react";
+import {
+  invalidatePosCheckout,
+} from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import { useAuthStore } from "../../stores/authStore";
 import type { StoreSettings } from "../../types/auth";
@@ -25,6 +28,8 @@ import type {
 } from "../../types/pos";
 import type { SerialScannerStatus } from "../../types/reports";
 import { CartTable, type CartItem } from "./CartTable";
+import { recomputeLineDiscount } from "./cartLogic";
+import { resolvePosShortcut } from "./posShortcuts";
 import { PaymentModal } from "./PaymentModal";
 import { ReceiptModal } from "./ReceiptModal";
 import { SalesHistoryModal } from "./SalesHistoryModal";
@@ -135,6 +140,8 @@ export const PosTerminal: React.FC = () => {
     typeof printerCfg?.scanner_port === "string"
       ? printerCfg.scanner_port
       : "";
+  const configuredPaperWidth: 58 | 80 =
+    printerCfg?.paper_width === 58 ? 58 : 80;
   const [serialStatus, setSerialStatus] = useState<SerialScannerStatus | null>(
     null
   );
@@ -150,7 +157,7 @@ export const PosTerminal: React.FC = () => {
 
   const activeLocationId = selectedLocationId || defaultLoc?.id || "";
 
-  const { data: catalogProducts = [] } = useQuery<PosProductItem[]>({
+  const { data: catalogProducts = [], dataUpdatedAt: catalogUpdatedAt } = useQuery<PosProductItem[]>({
     queryKey: ["pos-products", searchTerm, activeLocationId],
     queryFn: () =>
       api.posSearchProducts(
@@ -159,6 +166,81 @@ export const PosTerminal: React.FC = () => {
       ),
     enabled: canAccessPos && !!activeLocationId,
   });
+
+  const cartRef = useRef<CartItem[]>(cart);
+  cartRef.current = cart;
+
+  const syncMissingCartStock = useCallback(
+    async (
+      catalog: PosProductItem[],
+      locationId: string,
+      isCancelled?: () => boolean
+    ) => {
+      if (!locationId || cartRef.current.length === 0) return;
+
+      const stockByProduct = new Map<string, number>(
+        catalog.map((p) => [p.product_id, Number(p.available_qty_base)])
+      );
+
+      const missingLines = cartRef.current.filter(
+        (line) => !stockByProduct.has(line.product_id)
+      );
+
+      if (missingLines.length > 0) {
+        const missingIds = Array.from(
+          new Set(missingLines.map((c) => c.product_id))
+        );
+        const exactProducts = await api
+          .posGetProductsByIds(missingIds, locationId)
+          .catch(() => [] as PosProductItem[]);
+        if (isCancelled?.()) return;
+        for (const item of exactProducts) {
+          stockByProduct.set(item.product_id, Number(item.available_qty_base));
+        }
+      }
+
+      if (isCancelled?.()) return;
+      setCart((prev) => {
+        if (prev.length === 0) return prev;
+        let changed = false;
+        const next = prev.map((line) => {
+          const updatedStock = stockByProduct.get(line.product_id);
+          if (
+            updatedStock !== undefined &&
+            updatedStock !== line.available_qty_base
+          ) {
+            changed = true;
+            return { ...line, available_qty_base: updatedStock };
+          }
+          return line;
+        });
+        return changed ? next : prev;
+      });
+    },
+    []
+  );
+
+  // Sync cart lines' available_qty_base (both in-catalog and filtered/out-of-window items)
+  // whenever catalogProducts updates or activeLocationId / canAccessPos changes.
+  useEffect(() => {
+    if (!canAccessPos || !activeLocationId || cart.length === 0) return;
+    let cancelled = false;
+    void syncMissingCartStock(
+      catalogProducts,
+      activeLocationId,
+      () => cancelled
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    catalogProducts,
+    catalogUpdatedAt,
+    activeLocationId,
+    canAccessPos,
+    cart.length,
+    syncMissingCartStock,
+  ]);
 
   const addScannedUnitToCart = useCallback(
     (scan: ProductUnitScanResult) => {
@@ -172,14 +254,26 @@ export const PosTerminal: React.FC = () => {
           const updated = [...prev];
           const target = updated[existingIdx];
           const nextQty = roundQty(target.qty_input + 1);
-          const gross = calcLineGross(nextQty, target.unit_price);
-          const nextDiscount =
-            target.discount_mode === "PCT"
-              ? calcPercentAmount(gross, target.discount_raw)
-              : Math.min(target.discount_amount, gross);
+          const freshUnitPrice = Number(scan.selling_price);
+          const gross = calcLineGross(nextQty, freshUnitPrice);
+          const {
+            discount_raw: nextDiscountRaw,
+            discount_amount: nextDiscount,
+          } = recomputeLineDiscount(
+            gross,
+            target.discount_mode,
+            target.discount_raw
+          );
           updated[existingIdx] = {
             ...target,
+            base_unit_symbol: scan.base_unit_symbol,
+            available_qty_base: Number(scan.available_qty_base),
+            units: scan.units,
+            unit_symbol: scan.unit_symbol,
+            factor_to_base: Number(scan.factor_to_base),
+            unit_price: freshUnitPrice,
             qty_input: nextQty,
+            discount_raw: nextDiscountRaw,
             discount_amount: nextDiscount,
           };
           setSelectedLineId(target.lineId);
@@ -326,7 +420,7 @@ export const PosTerminal: React.FC = () => {
         })),
         payments: payload.payments,
       }),
-    onSuccess: (res: PosCheckoutResult) => {
+    onSuccess: async (res: PosCheckoutResult) => {
       setPaymentModalOpen(false);
       setCheckoutError(null);
       setCart([]);
@@ -348,13 +442,14 @@ export const PosTerminal: React.FC = () => {
         paymentStatus: res.payment_status,
       });
 
-      queryClient.invalidateQueries({ queryKey: ["pos-products"] });
-      queryClient.invalidateQueries({ queryKey: ["pos-sales"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-list"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-kpis"] });
+      await invalidatePosCheckout(queryClient);
     },
     onError: (err) => {
       setCheckoutError(String(err));
+      void queryClient.invalidateQueries({ queryKey: ["pos-products"] });
+      if (activeLocationId) {
+        void syncMissingCartStock([], activeLocationId);
+      }
     },
   });
 
@@ -377,7 +472,7 @@ export const PosTerminal: React.FC = () => {
   const handleReprintLast = useCallback(async () => {
     try {
       const last = await api.posGetLastSale();
-      const printed = await api.posPrintReceipt(last.sale.id, 80);
+      const printed = await api.posPrintReceipt(last.sale.id, null);
       setReceiptState({
         open: true,
         saleId: last.sale.id,
@@ -454,88 +549,97 @@ export const PosTerminal: React.FC = () => {
     if (!canAccessPos) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F1") {
+      const resolution = resolvePosShortcut(e.key, {
+        canAccessPos,
+        cartLength: cart.length,
+        paymentModalOpen,
+        historyOpen,
+        receiptOpen: receiptState.open,
+      });
+
+      if (resolution.action !== "NONE") {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-        return;
-      }
-      if (e.key === "F2") {
-        e.preventDefault();
-        const targetId = selectedLineId || cart[cart.length - 1]?.lineId;
-        if (targetId && qtyInputRefs.current[targetId]) {
-          setSelectedLineId(targetId);
-          qtyInputRefs.current[targetId]?.focus();
-          qtyInputRefs.current[targetId]?.select();
-        }
-        return;
-      }
-      if (e.key === "F4") {
-        e.preventDefault();
-        const targetId = selectedLineId || cart[cart.length - 1]?.lineId;
-        if (targetId) {
-          setSelectedLineId(targetId);
-          const item = cart.find((c) => c.lineId === targetId);
-          if (item) {
-            const activeUnits = item.units.filter((u) => u.is_active);
-            if (activeUnits.length > 1) {
-              const curIdx = activeUnits.findIndex(
-                (u) => u.id === item.product_unit_id
-              );
-              const nextUnit =
-                activeUnits[(curIdx + 1) % activeUnits.length];
-              setCart((prev) =>
-                prev.map((c) => {
-                  if (c.lineId !== targetId) return c;
-                  const nextPrice = Number(nextUnit.selling_price);
-                  const gross = calcLineGross(c.qty_input, nextPrice);
-                  const nextDisc =
-                    c.discount_mode === "PCT"
-                      ? calcPercentAmount(gross, c.discount_raw)
-                      : Math.min(c.discount_amount, gross);
-                  return {
-                    ...c,
-                    product_unit_id: nextUnit.id,
-                    unit_id: nextUnit.from_unit_id,
-                    unit_symbol: nextUnit.from_unit_symbol,
-                    factor_to_base: Number(nextUnit.factor_to_base),
-                    unit_price: nextPrice,
-                    discount_amount: nextDisc,
-                  };
-                })
-              );
-              showToast(
-                "ok",
-                `Satuan diubah ke ${nextUnit.from_unit_symbol} (${fmtMoney(
-                  Number(nextUnit.selling_price)
-                )})`
-              );
-            } else {
-              unitSelectRefs.current[targetId]?.focus();
+        switch (resolution.action) {
+          case "BLOCKED_BY_MODAL":
+            return;
+          case "FOCUS_SEARCH":
+            searchInputRef.current?.focus();
+            searchInputRef.current?.select();
+            return;
+          case "FOCUS_QTY": {
+            const targetId = selectedLineId || cart[cart.length - 1]?.lineId;
+            if (targetId && qtyInputRefs.current[targetId]) {
+              setSelectedLineId(targetId);
+              qtyInputRefs.current[targetId]?.focus();
+              qtyInputRefs.current[targetId]?.select();
             }
+            return;
           }
+          case "CYCLE_UNIT": {
+            const targetId = selectedLineId || cart[cart.length - 1]?.lineId;
+            if (targetId) {
+              setSelectedLineId(targetId);
+              const item = cart.find((c) => c.lineId === targetId);
+              if (item) {
+                const activeUnits = item.units.filter((u) => u.is_active);
+                if (activeUnits.length > 1) {
+                  const curIdx = activeUnits.findIndex(
+                    (u) => u.id === item.product_unit_id
+                  );
+                  const nextUnit =
+                    activeUnits[(curIdx + 1) % activeUnits.length];
+                  setCart((prev) =>
+                    prev.map((c) => {
+                      if (c.lineId !== targetId) return c;
+                      const nextPrice = Number(nextUnit.selling_price);
+                      const gross = calcLineGross(c.qty_input, nextPrice);
+                      const {
+                        discount_raw: nextDiscRaw,
+                        discount_amount: nextDisc,
+                      } = recomputeLineDiscount(
+                        gross,
+                        c.discount_mode,
+                        c.discount_raw
+                      );
+                      return {
+                        ...c,
+                        product_unit_id: nextUnit.id,
+                        unit_id: nextUnit.from_unit_id,
+                        unit_symbol: nextUnit.from_unit_symbol,
+                        factor_to_base: Number(nextUnit.factor_to_base),
+                        unit_price: nextPrice,
+                        discount_raw: nextDiscRaw,
+                        discount_amount: nextDisc,
+                      };
+                    })
+                  );
+                  showToast(
+                    "ok",
+                    `Satuan diubah ke ${nextUnit.from_unit_symbol} (${fmtMoney(
+                      Number(nextUnit.selling_price)
+                    )})`
+                  );
+                } else {
+                  unitSelectRefs.current[targetId]?.focus();
+                }
+              }
+            }
+            return;
+          }
+          case "OPEN_PAYMENT":
+            setCheckoutError(null);
+            setPaymentModalOpen(true);
+            return;
+          case "EMPTY_CART_ERROR":
+            showToast("err", "Keranjang masih kosong");
+            return;
+          case "OPEN_DRAWER":
+            handleOpenDrawer();
+            return;
+          case "REPRINT_LAST":
+            handleReprintLast();
+            return;
         }
-        return;
-      }
-      if (e.key === "F8") {
-        e.preventDefault();
-        if (cart.length > 0 && !paymentModalOpen && !historyOpen) {
-          setCheckoutError(null);
-          setPaymentModalOpen(true);
-        } else if (cart.length === 0) {
-          showToast("err", "Keranjang masih kosong");
-        }
-        return;
-      }
-      if (e.key === "F9") {
-        e.preventDefault();
-        handleOpenDrawer();
-        return;
-      }
-      if (e.key === "F10") {
-        e.preventDefault();
-        handleReprintLast();
-        return;
       }
 
       // USB HID barcode scanner wedge when not typing in an input/textarea/select
@@ -820,13 +924,18 @@ export const PosTerminal: React.FC = () => {
                 prev.map((c) => {
                   if (c.lineId !== lineId) return c;
                   const gross = calcLineGross(newQty, c.unit_price);
-                  const nextDisc =
-                    c.discount_mode === "PCT"
-                      ? calcPercentAmount(gross, c.discount_raw)
-                      : Math.min(c.discount_amount, gross);
+                  const {
+                    discount_raw: nextDiscRaw,
+                    discount_amount: nextDisc,
+                  } = recomputeLineDiscount(
+                    gross,
+                    c.discount_mode,
+                    c.discount_raw
+                  );
                   return {
                     ...c,
                     qty_input: newQty,
+                    discount_raw: nextDiscRaw,
                     discount_amount: nextDisc,
                   };
                 })
@@ -840,10 +949,14 @@ export const PosTerminal: React.FC = () => {
                   if (!nextUnit) return c;
                   const nextPrice = Number(nextUnit.selling_price);
                   const gross = calcLineGross(c.qty_input, nextPrice);
-                  const nextDisc =
-                    c.discount_mode === "PCT"
-                      ? calcPercentAmount(gross, c.discount_raw)
-                      : Math.min(c.discount_amount, gross);
+                  const {
+                    discount_raw: nextDiscRaw,
+                    discount_amount: nextDisc,
+                  } = recomputeLineDiscount(
+                    gross,
+                    c.discount_mode,
+                    c.discount_raw
+                  );
                   return {
                     ...c,
                     product_unit_id: nextUnit.id,
@@ -851,6 +964,7 @@ export const PosTerminal: React.FC = () => {
                     unit_symbol: nextUnit.from_unit_symbol,
                     factor_to_base: Number(nextUnit.factor_to_base),
                     unit_price: nextPrice,
+                    discount_raw: nextDiscRaw,
                     discount_amount: nextDisc,
                   };
                 })
@@ -861,15 +975,13 @@ export const PosTerminal: React.FC = () => {
                 prev.map((c) => {
                   if (c.lineId !== lineId) return c;
                   const gross = calcLineGross(c.qty_input, c.unit_price);
-                  const disc =
-                    mode === "PCT"
-                      ? calcPercentAmount(gross, Math.min(100, rawValue))
-                      : Math.min(gross, roundMoney(rawValue));
+                  const { discount_mode, discount_raw, discount_amount } =
+                    recomputeLineDiscount(gross, mode, rawValue);
                   return {
                     ...c,
-                    discount_mode: mode,
-                    discount_raw: rawValue,
-                    discount_amount: disc,
+                    discount_mode,
+                    discount_raw,
+                    discount_amount,
                   };
                 })
               );
@@ -939,13 +1051,17 @@ export const PosTerminal: React.FC = () => {
                   <input
                     type="number"
                     min="0"
+                    max={invoiceDiscountMode === "PCT" ? 100 : undefined}
                     step="any"
                     disabled={!canDiscount}
                     value={invoiceDiscountRaw}
                     onChange={(e) => {
                       const v = parseFloat(e.target.value);
+                      const clean = Number.isNaN(v) || v < 0 ? 0 : v;
                       setInvoiceDiscountRaw(
-                        Number.isNaN(v) || v < 0 ? 0 : v
+                        invoiceDiscountMode === "PCT"
+                          ? Math.min(100, clean)
+                          : clean
                       );
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 disabled:opacity-40 text-right text-white font-semibold focus:outline-none focus:border-indigo-500"
@@ -1048,6 +1164,7 @@ export const PosTerminal: React.FC = () => {
         paymentStatus={receiptState.paymentStatus}
         currencyCode={currencyCode}
         canOpenDrawer={canOpenDrawer}
+        defaultPaperWidth={configuredPaperWidth}
       />
 
       <SalesHistoryModal

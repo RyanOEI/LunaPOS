@@ -22,8 +22,8 @@ use crate::models::reports::HardwareTestResult;
 use crate::services::fifo::{self, FifoDepletionResult};
 use crate::services::hardware;
 use crate::services::{
-    checked_add_dec, checked_div_dec, checked_mul_dec, validate_numeric_18_2,
-    validate_numeric_18_4,
+    checked_add_dec, checked_div_dec, checked_mul_dec, escape_ilike, validate_max_chars,
+    validate_numeric_18_2, validate_numeric_18_4,
 };
 
 fn generate_doc_number(prefix: &str) -> String {
@@ -199,7 +199,7 @@ pub async fn search_products(
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .map(|s| format!("%{}%", s));
+        .map(|s| format!("%{}%", escape_ilike(s)));
 
     let rows = sqlx::query(
         r#"
@@ -220,11 +220,11 @@ pub async fn search_products(
           )
           AND (
               $2::TEXT IS NULL
-              OR p.name ILIKE $2
-              OR p.sku ILIKE $2
+              OR p.name ILIKE $2 ESCAPE '\'
+              OR p.sku ILIKE $2 ESCAPE '\'
               OR EXISTS (
                   SELECT 1 FROM product_units pu2
-                  WHERE pu2.product_id = p.id AND pu2.is_active = TRUE AND pu2.barcode ILIKE $2
+                  WHERE pu2.product_id = p.id AND pu2.is_active = TRUE AND pu2.barcode ILIKE $2 ESCAPE '\'
               )
           )
         ORDER BY p.name ASC
@@ -238,6 +238,68 @@ pub async fn search_products(
 
     let product_ids: Vec<Uuid> = rows.iter().map(|r| r.get("product_id")).collect();
     let mut units_map = fetch_active_product_units(pool, &product_ids).await?;
+
+    let items = rows
+        .into_iter()
+        .map(|r| {
+            let pid: Uuid = r.get("product_id");
+            PosProductItem {
+                product_id: pid,
+                sku: r.get("sku"),
+                name: r.get("name"),
+                category_name: r.get("category_name"),
+                base_unit_symbol: r.get("base_unit_symbol"),
+                available_qty_base: r.get("available_qty_base"),
+                units: units_map.remove(&pid).unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    Ok(items)
+}
+
+pub async fn get_products_by_ids(
+    pool: &PgPool,
+    product_ids: Vec<Uuid>,
+    location_id: Option<Uuid>,
+) -> Result<Vec<PosProductItem>, AppError> {
+    if product_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let target_loc_id = match location_id {
+        Some(id) => id,
+        None => get_default_pos_location(pool).await?.id,
+    };
+
+    let rows = sqlx::query(
+        r#"
+        SELECT p.id AS product_id, p.sku, p.name, c.name AS category_name,
+               bu.symbol AS base_unit_symbol,
+               COALESCE((
+                   SELECT SUM(ib.remaining_qty_base)
+                   FROM inventory_batches ib
+                   WHERE ib.product_id = p.id AND ib.location_id = $1
+               ), 0) AS available_qty_base
+        FROM products p
+        JOIN categories c ON c.id = p.category_id
+        JOIN units bu ON bu.id = p.base_unit_id
+        WHERE p.id = ANY($2)
+          AND p.is_active = TRUE
+          AND EXISTS (
+              SELECT 1 FROM product_units pu
+              WHERE pu.product_id = p.id AND pu.is_active = TRUE
+          )
+        ORDER BY p.name ASC
+        "#,
+    )
+    .bind(target_loc_id)
+    .bind(&product_ids)
+    .fetch_all(pool)
+    .await?;
+
+    let found_ids: Vec<Uuid> = rows.iter().map(|r| r.get("product_id")).collect();
+    let mut units_map = fetch_active_product_units(pool, &found_ids).await?;
 
     let items = rows
         .into_iter()
@@ -327,6 +389,9 @@ pub async fn checkout(
             .as_deref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if let Some(ref rn) = ref_no {
+            validate_max_chars(rn, 100, "Payment reference number")?;
+        }
 
         prepared_payments.push(PreparedPayment {
             payment_method: method,
@@ -344,11 +409,17 @@ pub async fn checkout(
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref cn) = customer_name {
+        validate_max_chars(cn, 150, "Customer name")?;
+    }
     let customer_phone = data
         .customer_phone
         .as_deref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    if let Some(ref cp) = customer_phone {
+        validate_max_chars(cp, 50, "Customer phone")?;
+    }
     let notes = data
         .notes
         .as_deref()
@@ -357,8 +428,8 @@ pub async fn checkout(
 
     let mut tx = pool.begin().await?;
 
-    // Validate active location
-    let loc_row = sqlx::query("SELECT is_active FROM storage_locations WHERE id = $1")
+    // Validate active location with FOR SHARE to serialize against location_delete / location_update
+    let loc_row = sqlx::query("SELECT is_active FROM storage_locations WHERE id = $1 FOR SHARE")
         .bind(data.location_id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -970,14 +1041,14 @@ pub async fn list_sales(pool: &PgPool, filter: PosSaleFilter) -> Result<Vec<Sale
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
     {
-        let pat = format!("%{}%", search);
+        let pat = format!("%{}%", escape_ilike(search));
         qb.push(" AND (s.invoice_number ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR COALESCE(s.customer_name, '') ILIKE ");
+        qb.push(" ESCAPE '\\' OR COALESCE(s.customer_name, '') ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR COALESCE(s.customer_phone, '') ILIKE ");
+        qb.push(" ESCAPE '\\' OR COALESCE(s.customer_phone, '') ILIKE ");
         qb.push_bind(pat);
-        qb.push(")");
+        qb.push(" ESCAPE '\\')");
     }
 
     if let Some(status) = filter

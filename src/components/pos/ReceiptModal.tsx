@@ -16,6 +16,7 @@ interface ReceiptModalProps {
   paymentStatus?: string;
   currencyCode?: string;
   canOpenDrawer?: boolean;
+  defaultPaperWidth?: 58 | 80;
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
@@ -31,17 +32,19 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   paymentStatus,
   currencyCode = "IDR",
   canOpenDrawer = true,
+  defaultPaperWidth = 80,
 }) => {
   const fmtMoney = (val: number) => formatCurrency(val, currencyCode);
-  const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
+  const [paperWidth, setPaperWidth] = useState<58 | 80>(defaultPaperWidth);
   const [receiptText, setReceiptText] = useState(initialReceiptText);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   React.useEffect(() => {
     setReceiptText(initialReceiptText);
+    setPaperWidth(defaultPaperWidth);
     setStatusMsg(null);
-  }, [initialReceiptText, isOpen]);
+  }, [initialReceiptText, isOpen, defaultPaperWidth]);
 
   if (!isOpen || !saleId) return null;
 

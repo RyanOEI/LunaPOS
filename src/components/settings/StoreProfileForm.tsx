@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Receipt, Save, Store } from "lucide-react";
+import { invalidateStoreSettings } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import type { StoreSettings } from "../../types/auth";
 
@@ -65,8 +66,7 @@ export const StoreProfileForm: React.FC<{
         type: "ok",
         text: "Pengaturan profil toko & tarif pajak berhasil disimpan.",
       });
-      void queryClient.invalidateQueries({ queryKey: ["store-settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["pos-store-config"] });
+      void invalidateStoreSettings(queryClient);
     },
     onError: (err) => {
       setFeedback({

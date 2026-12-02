@@ -58,9 +58,13 @@ pub async fn role_update(
         .await
         .map_err(|e| e.to_string())?;
     let pool = state.get_pool().await.map_err(|e| e.to_string())?;
-    rbac_service::role_update(&pool, session.user_id, &session.username, id, data)
+    let updated = rbac_service::role_update(&pool, session.user_id, &session.username, id, data)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if session.role_id == id {
+        let _ = state.refresh_session_if_present().await;
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -113,9 +117,13 @@ pub async fn user_update(
         .await
         .map_err(|e| e.to_string())?;
     let pool = state.get_pool().await.map_err(|e| e.to_string())?;
-    rbac_service::user_update(&pool, session.user_id, &session.username, id, data)
+    let updated = rbac_service::user_update(&pool, session.user_id, &session.username, id, data)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if session.user_id == id {
+        let _ = state.refresh_session_if_present().await;
+    }
+    Ok(updated)
 }
 
 #[tauri::command]

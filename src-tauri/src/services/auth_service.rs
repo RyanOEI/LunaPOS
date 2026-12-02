@@ -110,15 +110,26 @@ pub async fn change_password(pool: &PgPool, user_id: Uuid, req: ChangePasswordRe
         return Err(AppError::Validation("Password baru minimal harus 6 karakter".to_string()));
     }
 
-    let user_row = sqlx::query("SELECT username, password_hash FROM users WHERE id = $1")
+    let user_row = sqlx::query("SELECT username, password_hash, is_active FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(pool)
         .await?;
 
     let row = match user_row {
         Some(r) => r,
-        None => return Err(AppError::NotFound("User tidak ditemukan".to_string())),
+        None => {
+            return Err(AppError::Auth(
+                "Akun pengguna tidak ditemukan. Silakan login kembali.".to_string(),
+            ))
+        }
     };
+
+    let is_active: bool = row.get("is_active");
+    if !is_active {
+        return Err(AppError::Auth(
+            "Akun Anda telah dinonaktifkan. Hubungi administrator.".to_string(),
+        ));
+    }
 
     let username: String = row.get("username");
     let current_hash: String = row.get("password_hash");

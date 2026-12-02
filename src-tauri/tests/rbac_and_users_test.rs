@@ -623,6 +623,8 @@ async fn test_serial_scanner_fallback_utf8_receipt_and_product_report_filter() {
         scanner_mode: Some("SERIAL".to_string()),
         scanner_port: Some("/dev/nonexistent_lunapos_scanner_99".to_string()),
         scanner_baud_rate: Some(115200),
+        printer_name: None,
+        usb_serial: None,
     };
     let stop_flag = Arc::new(AtomicBool::new(false));
     let status = start_serial_scanner_reader(Some(&serial_cfg), stop_flag, |_| {})

@@ -52,3 +52,27 @@ pub(crate) fn checked_div_dec(a: Decimal, b: Decimal, label: &str) -> Result<Dec
     a.checked_div(b)
         .ok_or_else(|| AppError::Validation(format!("{} arithmetic overflow or division by zero", label)))
 }
+
+pub fn escape_ilike(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub(crate) fn validate_max_chars(val: &str, max_chars: usize, label: &str) -> Result<(), AppError> {
+    if val.chars().count() > max_chars {
+        return Err(AppError::Validation(format!(
+            "{} must not exceed {} characters",
+            label, max_chars
+        )));
+    }
+    Ok(())
+}

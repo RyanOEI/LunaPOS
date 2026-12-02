@@ -5,6 +5,7 @@ use lunapos_lib::error::AppError;
 use lunapos_lib::models::auth::DatabaseProfile;
 use lunapos_lib::models::master::*;
 use lunapos_lib::services::master_service::*;
+use lunapos_lib::services::pos_service;
 use rust_decimal_macros::dec;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection};
@@ -617,6 +618,237 @@ async fn test_intra_product_barcode_swap_and_default_pos_boundaries() {
     let final_locs = location_list(&pool).await.unwrap();
     let default_count = final_locs.iter().filter(|l| l.is_default_pos).count();
     assert_eq!(default_count, 1);
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}
+
+#[tokio::test]
+async fn test_location_delete_vs_set_default_pos_concurrency_race() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+
+    for round in 0..10 {
+        let target = location_create(
+            &pool,
+            StorageLocationInput {
+                name: format!("Race Target {}", round),
+                location: format!("Rack R-{}", round),
+                description: None,
+                is_default_pos: false,
+                is_active: Some(true),
+            },
+        )
+        .await
+        .expect("Create race target location should succeed");
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+        let p1 = pool.clone();
+        let b1 = barrier.clone();
+        let tid1 = target.id;
+        let del_handle = tokio::spawn(async move {
+            b1.wait().await;
+            location_delete(&p1, tid1).await
+        });
+
+        let p2 = pool.clone();
+        let b2 = barrier.clone();
+        let tid2 = target.id;
+        let set_handle = tokio::spawn(async move {
+            b2.wait().await;
+            location_set_default_pos(&p2, tid2).await
+        });
+
+        let del_res = del_handle.await.expect("delete task must not panic");
+        let set_res = set_handle.await.expect("set_default_pos task must not panic");
+
+        match (&del_res, &set_res) {
+            (Ok(()), Err(AppError::NotFound(_))) => {
+                // location_delete acquired lock first and deleted target; set_default_pos saw NotFound
+            }
+            (Err(AppError::Validation(_)), Ok(())) => {
+                // location_set_default_pos acquired lock first and promoted target; delete rejected default POS
+            }
+            _ => {
+                panic!(
+                    "Round {}: unexpected race outcome: location_delete={:?}, location_set_default_pos={:?}",
+                    round, del_res, set_res
+                );
+            }
+        }
+
+        let default_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM storage_locations WHERE is_default_pos = TRUE AND is_active = TRUE",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("Count query must succeed");
+        assert_eq!(
+            default_count, 1,
+            "Round {}: must always have exactly 1 active default POS location",
+            round
+        );
+
+        let default_pos = pos_service::get_default_pos_location(&pool).await;
+        assert!(
+            default_pos.is_ok(),
+            "Round {}: pos_service::get_default_pos_location must succeed, got {:?}",
+            round,
+            default_pos
+        );
+    }
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}
+
+#[tokio::test]
+async fn test_location_delete_fk_guards_return_validation_errors() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+
+    let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'")
+        .fetch_one(&pool)
+        .await
+        .expect("Seeded admin user must exist");
+
+    // 1. Location referenced by stock_receipts
+    let loc_receipt = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Gudang Receipt FK".to_string(),
+            location: "Lt 1".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO stock_receipts (receipt_number, supplier_name, location_id, payment_type, created_by) VALUES ('REC-FK-001', 'Supplier Test', $1, 'CASH', $2)",
+    )
+    .bind(loc_receipt.id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let err_receipt = location_delete(&pool, loc_receipt.id).await.unwrap_err();
+    assert!(
+        matches!(err_receipt, AppError::Validation(_)),
+        "Expected AppError::Validation for stock_receipts FK, got {:?}",
+        err_receipt
+    );
+
+    // 2. Location referenced by stock_issues
+    let loc_issue = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Gudang Issue FK".to_string(),
+            location: "Lt 2".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO stock_issues (issue_number, location_id, reason, created_by) VALUES ('ISS-FK-001', $1, 'Damaged', $2)",
+    )
+    .bind(loc_issue.id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let err_issue = location_delete(&pool, loc_issue.id).await.unwrap_err();
+    assert!(
+        matches!(err_issue, AppError::Validation(_)),
+        "Expected AppError::Validation for stock_issues FK, got {:?}",
+        err_issue
+    );
+
+    // 3. Location referenced by stock_adjustments
+    let loc_adj = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Gudang Adj FK".to_string(),
+            location: "Lt 3".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO stock_adjustments (adjustment_number, location_id, reason, created_by) VALUES ('ADJ-FK-001', $1, 'Opname', $2)",
+    )
+    .bind(loc_adj.id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let err_adj = location_delete(&pool, loc_adj.id).await.unwrap_err();
+    assert!(
+        matches!(err_adj, AppError::Validation(_)),
+        "Expected AppError::Validation for stock_adjustments FK, got {:?}",
+        err_adj
+    );
+
+    // 4. Locations referenced by stock_transfers (both from_location_id and to_location_id)
+    let loc_from = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Gudang Transfer From".to_string(),
+            location: "Lt 4A".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let loc_to = location_create(
+        &pool,
+        StorageLocationInput {
+            name: "Gudang Transfer To".to_string(),
+            location: "Lt 4B".to_string(),
+            description: None,
+            is_default_pos: false,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO stock_transfers (transfer_number, from_location_id, to_location_id, created_by) VALUES ('TRF-FK-001', $1, $2, $3)",
+    )
+    .bind(loc_from.id)
+    .bind(loc_to.id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let err_from = location_delete(&pool, loc_from.id).await.unwrap_err();
+    assert!(
+        matches!(err_from, AppError::Validation(_)),
+        "Expected AppError::Validation for stock_transfers from_location_id FK, got {:?}",
+        err_from
+    );
+
+    let err_to = location_delete(&pool, loc_to.id).await.unwrap_err();
+    assert!(
+        matches!(err_to, AppError::Validation(_)),
+        "Expected AppError::Validation for stock_transfers to_location_id FK, got {:?}",
+        err_to
+    );
 
     teardown_test_db(pool, profile, test_db_name).await;
 }

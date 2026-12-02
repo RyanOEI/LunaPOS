@@ -11,9 +11,9 @@ use crate::models::pos::{
 };
 use crate::models::reports::HardwareTestResult;
 use crate::services::pos_service::{
-    checkout, get_default_pos_location, get_last_completed_sale, get_sale_detail,
-    get_store_config, list_active_locations, list_sales, open_cash_drawer, print_sale_receipt,
-    scan_barcode, search_products, void_sale,
+    checkout, get_default_pos_location, get_last_completed_sale, get_products_by_ids,
+    get_sale_detail, get_store_config, list_active_locations, list_sales, open_cash_drawer,
+    print_sale_receipt, scan_barcode, search_products, void_sale,
 };
 
 #[tauri::command]
@@ -63,6 +63,17 @@ pub async fn pos_search_products(
     state.require_permission("pos.access").await.map_err(|e| e.to_string())?;
     let pool = state.get_pool().await.map_err(|e| e.to_string())?;
     search_products(&pool, query, location_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pos_get_products_by_ids(
+    product_ids: Vec<Uuid>,
+    location_id: Option<Uuid>,
+    state: State<'_, AppState>,
+) -> Result<Vec<PosProductItem>, String> {
+    state.require_permission("pos.access").await.map_err(|e| e.to_string())?;
+    let pool = state.get_pool().await.map_err(|e| e.to_string())?;
+    get_products_by_ids(&pool, product_ids, location_id).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

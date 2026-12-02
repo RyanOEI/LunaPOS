@@ -9,6 +9,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { invalidateCategories } from "../../../lib/queryInvalidation";
 import { api } from "../../../lib/tauri";
 import type { Category } from "../../../types/master";
 import { CategoryDeleteModal } from "./CategoryDeleteModal";
@@ -50,7 +51,7 @@ export const CategoryScreen: React.FC = () => {
   };
 
   const handleSuccess = () => {
-    queryClient.invalidateQueries({ queryKey: ["categories"] });
+    void invalidateCategories(queryClient);
   };
 
   return (

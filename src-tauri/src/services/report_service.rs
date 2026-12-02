@@ -19,6 +19,7 @@ use crate::models::reports::{
     SalesReportData, SalesReportItem, StockCardFilter, StockCardMovementItem, StockCardReportData,
     UserFilterOption, ValuationCategorySummary, ValuationLocationSummary,
 };
+use crate::services::escape_ilike;
 
 fn compute_margin_percent(net_sales: Decimal, gross_profit: Decimal) -> Decimal {
     if net_sales > Decimal::ZERO {
@@ -59,6 +60,10 @@ fn push_sales_common_filters<'a>(
     if let Some(pm) = non_empty(&filter.payment_method) {
         let pm_upper = pm.to_uppercase();
         if pm_upper != "ALL" {
+            // Contract (T5-05): select invoices that have at least one payment leg
+            // matching `payment_method`. Invoice/product/category/cashier/KPI totals
+            // reflect the full matched invoices, while `sales_report.by_payment_method`
+            // sums only the net collected leg(s) for `payment_method`.
             qb.push(" AND EXISTS (SELECT 1 FROM sale_payments sp_f WHERE sp_f.sale_id = s.id AND sp_f.payment_method = ");
             qb.push_bind(pm_upper);
             qb.push(")");
@@ -219,6 +224,7 @@ async fn load_allocated_sales(
                s.discount_amount,
                s.tax_amount,
                s.grand_total,
+               s.change_amount,
                s.payment_status,
                s.status
         FROM sales s
@@ -229,7 +235,7 @@ async fn load_allocated_sales(
     );
     push_sales_common_filters(&mut qb_sales, filter, default_completed_only);
 
-    let search_pat = non_empty(&filter.search).map(|s| format!("%{}%", s));
+    let search_pat = non_empty(&filter.search).map(|s| format!("%{}%", escape_ilike(&s)));
     if filter.category_id.is_some() || filter.product_id.is_some() || search_pat.is_some() {
         qb_sales.push(
             r#" AND EXISTS (
@@ -249,13 +255,13 @@ async fn load_allocated_sales(
         if let Some(ref pat) = search_pat {
             qb_sales.push(" AND (s.invoice_number ILIKE ");
             qb_sales.push_bind(pat.clone());
-            qb_sales.push(" OR COALESCE(s.customer_name, '') ILIKE ");
+            qb_sales.push(" ESCAPE '\\' OR COALESCE(s.customer_name, '') ILIKE ");
             qb_sales.push_bind(pat.clone());
-            qb_sales.push(" OR p_f.name ILIKE ");
+            qb_sales.push(" ESCAPE '\\' OR p_f.name ILIKE ");
             qb_sales.push_bind(pat.clone());
-            qb_sales.push(" OR p_f.sku ILIKE ");
+            qb_sales.push(" ESCAPE '\\' OR p_f.sku ILIKE ");
             qb_sales.push_bind(pat.clone());
-            qb_sales.push(")");
+            qb_sales.push(" ESCAPE '\\')");
         }
         qb_sales.push(")");
     }
@@ -300,10 +306,10 @@ async fn load_allocated_sales(
                    AND ($3::UUID IS NULL OR si.product_id = $3)
                    AND (
                        $4::TEXT IS NULL
-                       OR s.invoice_number ILIKE $4
-                       OR COALESCE(s.customer_name, '') ILIKE $4
-                       OR p.name ILIKE $4
-                       OR p.sku ILIKE $4
+                       OR s.invoice_number ILIKE $4 ESCAPE '\'
+                       OR COALESCE(s.customer_name, '') ILIKE $4 ESCAPE '\'
+                       OR p.name ILIKE $4 ESCAPE '\'
+                       OR p.sku ILIKE $4 ESCAPE '\'
                    )
                ) AS is_matched
         FROM sale_items si
@@ -372,6 +378,7 @@ async fn load_allocated_sales(
         let sale_discount: Decimal = sr.get("discount_amount");
         let sale_tax: Decimal = sr.get("tax_amount");
         let sale_grand_total: Decimal = sr.get("grand_total");
+        let sale_change_amount: Decimal = sr.get("change_amount");
 
         let raw_items = items_by_sale.remove(&sale_id).unwrap_or_default();
         let gross_weights: Vec<Decimal> = raw_items.iter().map(|it| it.gross_sales).collect();
@@ -416,13 +423,27 @@ async fn load_allocated_sales(
             })
             .collect();
 
-        let raw_payments = payments_by_sale.remove(&sale_id).unwrap_or_default();
+        let mut raw_payments = payments_by_sale.remove(&sale_id).unwrap_or_default();
         let all_payment_methods: Vec<String> = raw_payments
             .iter()
             .map(|(m, _)| m.clone())
             .collect::<BTreeSet<String>>()
             .into_iter()
             .collect();
+
+        // Deduct cash change from CASH payment row(s) so payment method totals
+        // reflect net collected cash (matching grand_total) while preserving
+        // raw tendered amounts in sale_payments for receipt printing.
+        if sale_change_amount > Decimal::ZERO {
+            let mut remaining_change = sale_change_amount;
+            for (method, amount) in raw_payments.iter_mut() {
+                if method == "CASH" && remaining_change > Decimal::ZERO {
+                    let deduct = (*amount).min(remaining_change);
+                    *amount -= deduct;
+                    remaining_change -= deduct;
+                }
+            }
+        }
 
         let mut payment_allocations: Vec<(String, Decimal, Vec<Decimal>)> = raw_payments
             .into_iter()
@@ -489,6 +510,15 @@ async fn load_allocated_sales(
     Ok(allocated_sales)
 }
 
+/// Generates the multi-dimension Sales Report.
+///
+/// Split-payment `payment_method` filter contract:
+/// - Invoices containing at least one payment leg with the requested `payment_method`
+///   are included in `items`, KPI totals (`total_gross_sales`, `total_discount`,
+///   `total_tax`, `total_net_sales`, `total_grand_sales`), `by_product`, `by_category`,
+///   and `by_cashier` at full invoice/matched-item value.
+/// - `by_payment_method` contains only the filtered `payment_method` leg(s), summing
+///   net collected payment amounts (after deducting cash `change_amount`).
 pub async fn sales_report(pool: &PgPool, filter: ReportFilter) -> Result<SalesReportData, AppError> {
     let allocated_sales = load_allocated_sales(pool, &filter, true, true).await?;
 
@@ -748,9 +778,10 @@ pub async fn gross_profit_report(
     pool: &PgPool,
     filter: ReportFilter,
 ) -> Result<GrossProfitReportData, AppError> {
-    // Force COMPLETED only for Gross Profit & Loss
+    // Force COMPLETED only and clear payment_method for Gross Profit & Loss
     let mut gp_filter = filter.clone();
     gp_filter.status = Some("COMPLETED".to_string());
+    gp_filter.payment_method = None;
 
     let allocated_sales = load_allocated_sales(pool, &gp_filter, true, false).await?;
 
@@ -956,14 +987,14 @@ pub async fn inventory_valuation_report(
         qb.push_bind(prod_id);
     }
     if let Some(search) = non_empty(&filter.search) {
-        let pat = format!("%{}%", search);
+        let pat = format!("%{}%", escape_ilike(&search));
         qb.push(" AND (p.sku ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR p.name ILIKE ");
+        qb.push(" ESCAPE '\\' OR p.name ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR ib.batch_number ILIKE ");
+        qb.push(" ESCAPE '\\' OR ib.batch_number ILIKE ");
         qb.push_bind(pat);
-        qb.push(")");
+        qb.push(" ESCAPE '\\')");
     }
     qb.push(" ORDER BY sl.name ASC, c.name ASC, p.name ASC, ib.received_at ASC, ib.id ASC");
 
@@ -1551,12 +1582,12 @@ pub async fn aging_ar_ap_report(
         }
     }
     if let Some(search) = non_empty(&filter.search) {
-        let pat = format!("%{}%", search);
+        let pat = format!("%{}%", escape_ilike(&search));
         qb_ledgers.push(" AND (ledger_number ILIKE ");
         qb_ledgers.push_bind(pat.clone());
-        qb_ledgers.push(" OR counterparty_name ILIKE ");
+        qb_ledgers.push(" ESCAPE '\\' OR counterparty_name ILIKE ");
         qb_ledgers.push_bind(pat);
-        qb_ledgers.push(")");
+        qb_ledgers.push(" ESCAPE '\\')");
     }
     qb_ledgers.push(" ORDER BY days_overdue DESC, due_date ASC NULLS LAST, created_at DESC");
 
@@ -1663,14 +1694,14 @@ pub async fn aging_ar_ap_report(
         qb_pay.push_bind(end);
     }
     if let Some(search) = non_empty(&filter.search) {
-        let pat = format!("%{}%", search);
+        let pat = format!("%{}%", escape_ilike(&search));
         qb_pay.push(" AND (dp.payment_number ILIKE ");
         qb_pay.push_bind(pat.clone());
-        qb_pay.push(" OR dl.ledger_number ILIKE ");
+        qb_pay.push(" ESCAPE '\\' OR dl.ledger_number ILIKE ");
         qb_pay.push_bind(pat.clone());
-        qb_pay.push(" OR dl.counterparty_name ILIKE ");
+        qb_pay.push(" ESCAPE '\\' OR dl.counterparty_name ILIKE ");
         qb_pay.push_bind(pat);
-        qb_pay.push(")");
+        qb_pay.push(" ESCAPE '\\')");
     }
     qb_pay.push(" ORDER BY dp.payment_date DESC, dp.created_at DESC");
 
@@ -1730,16 +1761,16 @@ fn push_audit_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filter: &'a Audit
         }
     }
     if let Some(search) = non_empty(&filter.search) {
-        let pat = format!("%{}%", search);
+        let pat = format!("%{}%", escape_ilike(&search));
         qb.push(" AND (username ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR action ILIKE ");
+        qb.push(" ESCAPE '\\' OR action ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR entity_name ILIKE ");
+        qb.push(" ESCAPE '\\' OR entity_name ILIKE ");
         qb.push_bind(pat.clone());
-        qb.push(" OR COALESCE(entity_id, '') ILIKE ");
+        qb.push(" ESCAPE '\\' OR COALESCE(entity_id, '') ILIKE ");
         qb.push_bind(pat);
-        qb.push(")");
+        qb.push(" ESCAPE '\\')");
     }
 }
 

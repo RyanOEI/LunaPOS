@@ -155,6 +155,25 @@ export const ReportsLayout: React.FC<{
     [filterState]
   );
 
+  const grossProfitFilter = useMemo(
+    () => ({
+      start_date: startOfDayIso(filterState.startDate),
+      end_date: endOfDayIso(filterState.endDate),
+      location_id: filterState.locationId || null,
+      category_id: filterState.categoryId || null,
+      cashier_id: filterState.cashierId || null,
+      search: filterState.search.trim() || null,
+    }),
+    [
+      filterState.cashierId,
+      filterState.categoryId,
+      filterState.endDate,
+      filterState.locationId,
+      filterState.search,
+      filterState.startDate,
+    ]
+  );
+
   const salesQuery = useQuery({
     queryKey: ["report", "sales", commonReportFilter],
     queryFn: () => api.reportSales(commonReportFilter),
@@ -162,8 +181,8 @@ export const ReportsLayout: React.FC<{
   });
 
   const gpQuery = useQuery({
-    queryKey: ["report", "gross-profit", commonReportFilter],
-    queryFn: () => api.reportGrossProfit(commonReportFilter),
+    queryKey: ["report", "gross-profit", grossProfitFilter],
+    queryFn: () => api.reportGrossProfit(grossProfitFilter),
     enabled: activeTab === "gross_profit" && hasPermission("reports.view"),
   });
 
@@ -288,7 +307,7 @@ export const ReportsLayout: React.FC<{
         { type: ReportExportType; filter: Record<string, unknown> }
       > = {
         sales: { type: "SALES", filter: commonReportFilter },
-        gross_profit: { type: "GROSS_PROFIT", filter: commonReportFilter },
+        gross_profit: { type: "GROSS_PROFIT", filter: grossProfitFilter },
         inventory_valuation: {
           type: "INVENTORY_VALUATION",
           filter: valuationFilter,
@@ -455,6 +474,7 @@ export const ReportsLayout: React.FC<{
           data={salesQuery.data}
           isLoading={salesQuery.isLoading}
           currencyCode={currencyCode}
+          activePaymentMethod={filterState.paymentMethod}
         />
       )}
       {activeTab === "gross_profit" && (

@@ -11,9 +11,9 @@ use crate::models::reports::PrinterConfig;
 
 pub fn validate_printer_config(cfg: &PrinterConfig) -> Result<(), AppError> {
     let iface = cfg.interface_type.trim().to_uppercase();
-    if !matches!(iface.as_str(), "USB" | "SERIAL" | "LAN") {
+    if !matches!(iface.as_str(), "USB" | "SERIAL" | "LAN" | "OS") {
         return Err(AppError::Validation(format!(
-            "Invalid printer interface_type '{}'. Expected USB, SERIAL, or LAN",
+            "Invalid printer interface_type '{}'. Expected USB, SERIAL, LAN, or OS",
             cfg.interface_type
         )));
     }

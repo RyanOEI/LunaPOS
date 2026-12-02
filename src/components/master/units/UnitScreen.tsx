@@ -9,6 +9,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { invalidateUnits } from "../../../lib/queryInvalidation";
 import { api } from "../../../lib/tauri";
 import type { MeasurementType, Unit } from "../../../types/master";
 import { UnitDeleteModal } from "./UnitDeleteModal";
@@ -51,7 +52,7 @@ export const UnitScreen: React.FC = () => {
   };
 
   const handleSuccess = () => {
-    queryClient.invalidateQueries({ queryKey: ["units"] });
+    void invalidateUnits(queryClient);
   };
 
   const renderTypeBadge = (type: MeasurementType) => {

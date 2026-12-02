@@ -460,8 +460,8 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterConfig {
-    pub interface_type: String, // "USB", "SERIAL", "LAN"
-    pub endpoint: String,       // USB VID:PID, Serial port e.g. /dev/ttyUSB0, or IP e.g. 192.168.1.100:9100
+    pub interface_type: String, // "USB", "SERIAL", "LAN", "OS"
+    pub endpoint: String,       // USB VID:PID, Serial port e.g. /dev/ttyUSB0, IP e.g. 192.168.1.100:9100, or OS printer queue name
     pub paper_width: u32,       // 58 or 80
     pub auto_cut: bool,
     pub open_drawer: bool,
@@ -479,12 +479,43 @@ pub struct PrinterConfig {
     pub scanner_port: Option<String>,
     #[serde(default)]
     pub scanner_baud_rate: Option<u32>,
+    #[serde(default)]
+    pub printer_name: Option<String>,
+    #[serde(default)]
+    pub usb_serial: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedPrinter {
+    pub id: String,
+    pub interface_type: String, // "USB" | "SERIAL" | "OS" | "LAN"
+    pub endpoint: String,
+    pub display_name: String,
+    pub manufacturer: Option<String>,
+    pub usb_serial: Option<String>,
+    pub is_likely_printer: bool,
+    pub accessible: bool,
+    pub is_default: bool,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SerialPortDetail {
+    pub port_name: String,
+    pub display_name: String,
+    pub manufacturer: Option<String>,
+    pub vid: Option<u16>,
+    pub pid: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AvailableHardwareDevices {
     pub serial_ports: Vec<String>,
     pub usb_devices: Vec<String>,
+    #[serde(default)]
+    pub printers: Vec<DetectedPrinter>,
+    #[serde(default)]
+    pub serial_port_details: Vec<SerialPortDetail>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DollarSign, Percent, Receipt, ShoppingBag } from "lucide-react";
+import { DollarSign, Info, Percent, Receipt, ShoppingBag } from "lucide-react";
 import type {
   SalesByCashierRow,
   SalesByCategoryRow,
@@ -18,14 +18,22 @@ interface SalesReportTabProps {
   data?: SalesReportData;
   isLoading: boolean;
   currencyCode?: string;
+  activePaymentMethod?: string;
 }
 
 export const SalesReportTab: React.FC<SalesReportTabProps> = ({
   data,
   isLoading,
   currencyCode = "IDR",
+  activePaymentMethod,
 }) => {
   const [dimension, setDimension] = useState<SalesDimension>("invoice");
+  const normalizedPmFilter =
+    activePaymentMethod &&
+    activePaymentMethod.trim() !== "" &&
+    activePaymentMethod.trim().toUpperCase() !== "ALL"
+      ? activePaymentMethod.trim().toUpperCase()
+      : null;
 
   const kpis = [
     {
@@ -316,6 +324,34 @@ export const SalesReportTab: React.FC<SalesReportTabProps> = ({
 
   return (
     <div className="space-y-4">
+      {normalizedPmFilter && (
+        <div
+          data-testid="sales-payment-filter-note"
+          className="px-4 py-3 rounded-xl bg-indigo-950/50 border border-indigo-500/30 text-xs text-indigo-200 flex items-start gap-2.5"
+        >
+          <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-bold text-indigo-200">
+                Filter Metode Bayar: {normalizedPmFilter}
+              </span>
+              <span className="font-semibold text-white">
+                Rekonsiliasi Total Faktur vs Leg Pembayaran
+              </span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              KPI di atas serta tabel Per Transaksi / Produk / Kategori / Kasir
+              menampilkan nilai penuh faktur yang memuat pembayaran{" "}
+              <strong className="text-white">{normalizedPmFilter}</strong>{" "}
+              (termasuk transaksi split payment), sedangkan tab{" "}
+              <strong className="text-white">Per Metode Bayar</strong>{" "}
+              menampilkan total nominal bersih khusus leg{" "}
+              <strong className="text-white">{normalizedPmFilter}</strong>.
+            </p>
+          </div>
+        </div>
+      )}
+
       <ReportKpiGrid items={kpis} columns={4} />
 
       <div className="flex flex-wrap items-center gap-2">

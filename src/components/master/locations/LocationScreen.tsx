@@ -12,6 +12,7 @@ import {
   Warehouse,
   XCircle,
 } from "lucide-react";
+import { invalidateLocations } from "../../../lib/queryInvalidation";
 import { api } from "../../../lib/tauri";
 import type { StorageLocation } from "../../../types/master";
 import { LocationModal } from "./LocationModal";
@@ -63,7 +64,7 @@ export const LocationScreen: React.FC = () => {
     setDeleteError(null);
     try {
       await api.locationDelete(selectedLocation.id);
-      queryClient.invalidateQueries({ queryKey: ["locations"] });
+      await invalidateLocations(queryClient);
       setDeleteModalOpen(false);
     } catch (err: unknown) {
       setDeleteError(typeof err === "string" ? err : String(err));
@@ -78,7 +79,7 @@ export const LocationScreen: React.FC = () => {
   };
 
   const handleSuccess = () => {
-    queryClient.invalidateQueries({ queryKey: ["locations"] });
+    void invalidateLocations(queryClient);
   };
 
   return (

@@ -430,7 +430,7 @@ export type ReportExportType =
   | "AUDIT_TRAIL";
 
 export interface PrinterConfig {
-  interface_type: "USB" | "SERIAL" | "LAN" | string;
+  interface_type: "USB" | "SERIAL" | "LAN" | "OS" | string;
   endpoint: string;
   paper_width: 58 | 80 | number;
   auto_cut: boolean;
@@ -442,11 +442,36 @@ export interface PrinterConfig {
   scanner_mode?: "HID" | "SERIAL" | string | null;
   scanner_port?: string | null;
   scanner_baud_rate?: number | null;
+  printer_name?: string | null;
+  usb_serial?: string | null;
+}
+
+export interface DetectedPrinter {
+  id: string;
+  interface_type: "USB" | "SERIAL" | "OS" | "LAN" | string;
+  endpoint: string;
+  display_name: string;
+  manufacturer?: string | null;
+  usb_serial?: string | null;
+  is_likely_printer: boolean;
+  accessible: boolean;
+  is_default: boolean;
+  detail?: string | null;
+}
+
+export interface SerialPortDetail {
+  port_name: string;
+  display_name: string;
+  manufacturer?: string | null;
+  vid?: number | null;
+  pid?: number | null;
 }
 
 export interface AvailableHardwareDevices {
   serial_ports: string[];
   usb_devices: string[];
+  printers?: DetectedPrinter[];
+  serial_port_details?: SerialPortDetail[];
 }
 
 export interface SerialScannerStatus {

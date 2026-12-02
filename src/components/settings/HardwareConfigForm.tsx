@@ -1,20 +1,30 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   HardDriveDownload,
+  Monitor,
   Printer,
   RefreshCw,
   Save,
   ScanBarcode,
   Usb,
+  Wifi,
 } from "lucide-react";
+import { invalidateStoreSettings } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import { useAuthStore } from "../../stores/authStore";
 import type { StoreSettings } from "../../types/auth";
 import type { HardwareTestResult } from "../../types/pos";
-import type { AvailableHardwareDevices, PrinterConfig } from "../../types/reports";
+import type {
+  AvailableHardwareDevices,
+  DetectedPrinter,
+  PrinterConfig,
+} from "../../types/reports";
 
 const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   interface_type: "LAN",
@@ -29,6 +39,8 @@ const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   scanner_mode: "HID",
   scanner_port: "",
   scanner_baud_rate: 9600,
+  printer_name: null,
+  usb_serial: null,
 };
 
 function parseInitialConfig(raw: StoreSettings["default_printer_config"]): PrinterConfig {
@@ -53,7 +65,39 @@ function parseInitialConfig(raw: StoreSettings["default_printer_config"]): Print
     scanner_port: typeof obj.scanner_port === "string" ? obj.scanner_port : "",
     scanner_baud_rate:
       typeof obj.scanner_baud_rate === "number" ? obj.scanner_baud_rate : 9600,
+    printer_name: typeof obj.printer_name === "string" ? obj.printer_name : null,
+    usb_serial: typeof obj.usb_serial === "string" ? obj.usb_serial : null,
   };
+}
+
+function interfaceBadgeLabel(iface: string): string {
+  switch (iface.toUpperCase()) {
+    case "OS":
+      return "Printer OS";
+    case "USB":
+      return "USB";
+    case "SERIAL":
+      return "Serial / COM";
+    case "LAN":
+      return "LAN (9100)";
+    default:
+      return iface;
+  }
+}
+
+function interfaceBadgeClass(iface: string): string {
+  switch (iface.toUpperCase()) {
+    case "OS":
+      return "bg-sky-500/15 text-sky-300 border-sky-500/30";
+    case "USB":
+      return "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+    case "SERIAL":
+      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+    case "LAN":
+      return "bg-violet-500/15 text-violet-300 border-violet-500/30";
+    default:
+      return "bg-slate-800 text-slate-300 border-slate-700";
+  }
 }
 
 function StatusBadge({ result }: { result: HardwareTestResult }) {
@@ -89,12 +133,19 @@ export const HardwareConfigForm: React.FC<{
     parseInitialConfig(settings.default_printer_config)
   );
   const [devices, setDevices] = useState<AvailableHardwareDevices | null>(null);
+  const [lanPrinters, setLanPrinters] = useState<DetectedPrinter[]>([]);
+  const [lanSubnetPrefix, setLanSubnetPrefix] = useState("");
+  const [lanScanError, setLanScanError] = useState<string | null>(null);
+  const [showAllUsb, setShowAllUsb] = useState(false);
+  const [showManualConfig, setShowManualConfig] = useState(false);
   const [printFeedback, setPrintFeedback] = useState<HardwareTestResult | null>(null);
   const [drawerFeedback, setDrawerFeedback] = useState<HardwareTestResult | null>(null);
   const [saveMsg, setSaveMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
   const [scannerTestValue, setScannerTestValue] = useState("");
+
+  const canManageHardware = hasPermission("hardware.manage");
 
   useEffect(() => {
     setCfg(parseInitialConfig(settings.default_printer_config));
@@ -104,6 +155,112 @@ export const HardwareConfigForm: React.FC<{
     mutationFn: () => api.hardwareListDevices(),
     onSuccess: (res) => setDevices(res),
   });
+
+  const scanLanMutation = useMutation({
+    mutationFn: () => api.hardwareScanLanPrinters(lanSubnetPrefix.trim() || null),
+    onMutate: () => setLanScanError(null),
+    onSuccess: (res) => setLanPrinters(res),
+    onError: (err) => setLanScanError(String(err)),
+  });
+
+  // Auto-scan USB, Serial/COM, and OS-installed printers when opening the Hardware tab
+  useEffect(() => {
+    if (canManageHardware) {
+      scanDevicesMutation.mutate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManageHardware]);
+
+  const detectedPrinters = useMemo<DetectedPrinter[]>(() => {
+    const merged: DetectedPrinter[] = [];
+    const seenIds = new Set<string>();
+
+    const localPrinters = devices?.printers ?? [];
+    for (const p of localPrinters) {
+      if (p.interface_type === "USB" && !p.is_likely_printer && !showAllUsb) {
+        continue;
+      }
+      if (!seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        merged.push(p);
+      }
+    }
+
+    // Legacy fallback if older backend payload lacks `printers`
+    if (localPrinters.length === 0 && devices) {
+      for (const sp of devices.serial_ports) {
+        const id = `SERIAL:${sp}`;
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          merged.push({
+            id,
+            interface_type: "SERIAL",
+            endpoint: sp,
+            display_name: sp,
+            is_likely_printer: true,
+            accessible: true,
+            is_default: false,
+            detail: `Port Serial ${sp}`,
+          });
+        }
+      }
+      for (const usb of devices.usb_devices) {
+        const id = `USB:${usb}`;
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          merged.push({
+            id,
+            interface_type: "USB",
+            endpoint: usb,
+            display_name: `Perangkat USB (${usb})`,
+            is_likely_printer: true,
+            accessible: true,
+            is_default: false,
+            detail: `VID:PID ${usb}`,
+          });
+        }
+      }
+    }
+
+    for (const lp of lanPrinters) {
+      if (!seenIds.has(lp.id)) {
+        seenIds.add(lp.id);
+        merged.push(lp);
+      }
+    }
+
+    return merged;
+  }, [devices, lanPrinters, showAllUsb]);
+
+  const hiddenUsbCount = useMemo(() => {
+    if (!devices?.printers) return 0;
+    return devices.printers.filter(
+      (p) => p.interface_type === "USB" && !p.is_likely_printer
+    ).length;
+  }, [devices]);
+
+  const isPrinterSelected = (p: DetectedPrinter): boolean => {
+    if (cfg.interface_type.toUpperCase() !== p.interface_type.toUpperCase()) {
+      return false;
+    }
+    if (cfg.endpoint.trim() !== p.endpoint.trim()) {
+      return false;
+    }
+    if (p.interface_type === "USB" && p.usb_serial && cfg.usb_serial) {
+      return cfg.usb_serial === p.usb_serial;
+    }
+    return true;
+  };
+
+  const selectDetectedPrinter = (p: DetectedPrinter) => {
+    setCfg((prev) => ({
+      ...prev,
+      interface_type: p.interface_type,
+      endpoint: p.endpoint,
+      printer_name: p.display_name,
+      usb_serial: p.usb_serial ?? null,
+    }));
+  };
 
   const testPrintMutation = useMutation({
     mutationFn: () => api.hardwareTestPrint(cfg),
@@ -148,8 +305,7 @@ export const HardwareConfigForm: React.FC<{
         type: "ok",
         text: "Konfigurasi hardware POS berhasil disimpan.",
       });
-      void queryClient.invalidateQueries({ queryKey: ["store-settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["pos-store-config"] });
+      void invalidateStoreSettings(queryClient);
     },
     onError: (err) => {
       setSaveMsg({
@@ -164,6 +320,8 @@ export const HardwareConfigForm: React.FC<{
       ? "192.168.1.100:9100"
       : cfg.interface_type === "USB"
       ? "04b8:0202"
+      : cfg.interface_type === "OS"
+      ? "Nama antrean printer (mis. EPSON_TM_T82)"
       : "/dev/ttyUSB0 atau COM3";
 
   return (
@@ -178,13 +336,13 @@ export const HardwareConfigForm: React.FC<{
                 Printer Thermal ESC/POS
               </h2>
               <p className="text-xs text-slate-400">
-                Mendukung USB (VID:PID), Serial/COM, dan LAN TCP Port 9100
+                Pilih langsung printer terpasang (USB, Printer OS, Serial/COM, atau LAN 9100)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {hasPermission("hardware.manage") && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageHardware && (
               <button
                 type="button"
                 onClick={() => scanDevicesMutation.mutate()}
@@ -196,7 +354,7 @@ export const HardwareConfigForm: React.FC<{
                     scanDevicesMutation.isPending ? "animate-spin" : ""
                   }`}
                 />
-                Scan Port / USB
+                {scanDevicesMutation.isPending ? "Memindai..." : "Scan Ulang"}
               </button>
             )}
             <button
@@ -211,62 +369,192 @@ export const HardwareConfigForm: React.FC<{
           </div>
         </div>
 
-        {/* Interface selector */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(
-            [
-              { id: "LAN", title: "LAN (TCP 9100)", sub: "Printer jaringan Ethernet/WiFi" },
-              { id: "USB", title: "USB (VID:PID)", sub: "Printer thermal USB langsung" },
-              { id: "SERIAL", title: "Serial / COM", sub: "Port RS-232 / Virtual COM" },
-            ] as const
-          ).map((iface) => (
-            <button
-              key={iface.id}
-              type="button"
-              onClick={() =>
-                setCfg((p) => ({
-                  ...p,
-                  interface_type: iface.id,
-                  endpoint:
-                    p.interface_type === iface.id
-                      ? p.endpoint
-                      : iface.id === "LAN"
-                      ? "192.168.1.100:9100"
-                      : iface.id === "USB"
-                      ? "04b8:0202"
-                      : "/dev/ttyUSB0",
-                }))
-              }
-              className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
-                cfg.interface_type === iface.id
-                  ? "bg-indigo-600/15 border-indigo-500 text-white"
-                  : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
-              }`}
-            >
-              <div className="text-xs font-bold">{iface.title}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">{iface.sub}</div>
-            </button>
-          ))}
+        {/* Selected Printer Summary */}
+        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 shrink-0">
+              {cfg.interface_type === "OS" ? (
+                <Monitor className="w-4 h-4" />
+              ) : cfg.interface_type === "LAN" ? (
+                <Wifi className="w-4 h-4" />
+              ) : (
+                <Usb className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                Printer Dipilih Saat Ini
+              </div>
+              <div className="text-sm font-bold text-white truncate">
+                {cfg.printer_name || cfg.endpoint || "Belum dipilih"}
+              </div>
+              <div className="text-xs text-slate-400 font-mono truncate">
+                {cfg.interface_type} • {cfg.endpoint}
+                {cfg.usb_serial ? ` • SN: ${cfg.usb_serial}` : ""}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${interfaceBadgeClass(
+              cfg.interface_type
+            )}`}
+          >
+            {interfaceBadgeLabel(cfg.interface_type)}
+          </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Endpoint / Alamat Perangkat
-            </label>
-            <input
-              type="text"
-              value={cfg.endpoint}
-              onChange={(e) => setCfg((p) => ({ ...p, endpoint: e.target.value }))}
-              placeholder={endpointPlaceholder}
-              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-indigo-500"
-            />
+        {/* Unified Detected Printers Picker */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+              <Usb className="w-3.5 h-3.5 text-indigo-400" />
+              Printer Terdeteksi ({detectedPrinters.length})
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {canManageHardware && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={lanSubnetPrefix}
+                    onChange={(e) => setLanSubnetPrefix(e.target.value)}
+                    placeholder="Subnet (otomatis, mis. 192.168.1)"
+                    className="w-48 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-white focus:outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => scanLanMutation.mutate()}
+                    disabled={scanLanMutation.isPending}
+                    className="px-2.5 py-1 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Wifi
+                      className={`w-3 h-3 ${
+                        scanLanMutation.isPending ? "animate-pulse" : ""
+                      }`}
+                    />
+                    {scanLanMutation.isPending ? "Memindai LAN..." : "Scan LAN (9100)"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
-          {cfg.interface_type === "SERIAL" ? (
+          {lanScanError && (
+            <div className="px-3 py-2 rounded-xl bg-rose-950/40 border border-rose-700/60 text-xs text-rose-200">
+              {lanScanError}
+            </div>
+          )}
+
+          {scanDevicesMutation.isError && (
+            <div className="px-3 py-2 rounded-xl bg-rose-950/40 border border-rose-700/60 text-xs text-rose-200">
+              Gagal memindai perangkat lokal: {String(scanDevicesMutation.error)}
+            </div>
+          )}
+
+          {detectedPrinters.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+              {detectedPrinters.map((p) => {
+                const selected = isPrinterSelected(p);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => selectDetectedPrinter(p)}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer flex items-start justify-between gap-2.5 ${
+                      selected
+                        ? "bg-indigo-600/15 border-indigo-500 ring-1 ring-indigo-500/40"
+                        : "bg-slate-950 border-slate-800 hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-white truncate">
+                          {p.display_name}
+                        </span>
+                        {p.is_default && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-300">
+                            Default OS
+                          </span>
+                        )}
+                      </div>
+                      {p.detail && (
+                        <div className="text-[11px] font-mono text-slate-400 break-all">
+                          {p.detail}
+                        </div>
+                      )}
+                      {!p.accessible && (
+                        <div className="flex items-center gap-1 text-[11px] text-amber-300">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>Izin akses USB langsung terbatas — gunakan Printer OS jika ada</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${interfaceBadgeClass(
+                          p.interface_type
+                        )}`}
+                      >
+                        {interfaceBadgeLabel(p.interface_type)}
+                      </span>
+                      {selected && (
+                        <CheckCircle2 className="w-4 h-4 text-indigo-400" />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 text-center">
+              {scanDevicesMutation.isPending
+                ? "Sedang memindai printer USB, Serial/COM, dan Printer OS..."
+                : "Belum ada printer terpasang yang terdeteksi — Anda dapat klik \"Scan LAN (9100)\", menggunakan Pengaturan Manual di bawah, atau memakai mode simulasi."}
+            </div>
+          )}
+
+          {hiddenUsbCount > 0 || showAllUsb ? (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showAllUsb}
+                onChange={(e) => setShowAllUsb(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 text-indigo-600"
+              />
+              Tampilkan semua perangkat USB non-printer ({hiddenUsbCount} perangkat lain tersembunyi)
+            </label>
+          ) : null}
+        </div>
+
+        {/* Always-visible Paper Width & Baud Rate */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Lebar Kertas
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {([58, 80] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setCfg((p) => ({ ...p, paper_width: w }))}
+                  className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                    cfg.paper_width === w
+                      ? "bg-indigo-600 text-white border-indigo-500"
+                      : "bg-slate-950 text-slate-400 border-slate-800"
+                  }`}
+                >
+                  {w}mm ({w === 58 ? "32 kol" : "48 kol"})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {cfg.interface_type === "SERIAL" && (
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Baud Rate
+                Baud Rate Serial Printer
               </label>
               <select
                 value={cfg.baud_rate ?? 9600}
@@ -281,101 +569,90 @@ export const HardwareConfigForm: React.FC<{
                 <option value={115200}>115200</option>
               </select>
             </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Lebar Kertas
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {([58, 80] as const).map((w) => (
+          )}
+        </div>
+
+        {/* Collapsible Manual / Advanced Connection Override */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60">
+          <button
+            type="button"
+            onClick={() => setShowManualConfig((v) => !v)}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+          >
+            <span>Pengaturan Koneksi Manual / Lanjutan (IP LAN, VID:PID, Port, atau Antrean OS)</span>
+            {showManualConfig ? (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            )}
+          </button>
+
+          {showManualConfig && (
+            <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-800 space-y-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                {(
+                  [
+                    { id: "LAN", title: "LAN (TCP 9100)", sub: "IP:Port jaringan" },
+                    { id: "OS", title: "Printer OS", sub: "CUPS / Windows Spooler" },
+                    { id: "USB", title: "USB (VID:PID)", sub: "USB Direct ESC/POS" },
+                    { id: "SERIAL", title: "Serial / COM", sub: "Port RS-232 / VCOM" },
+                  ] as const
+                ).map((iface) => (
                   <button
-                    key={w}
+                    key={iface.id}
                     type="button"
-                    onClick={() => setCfg((p) => ({ ...p, paper_width: w }))}
-                    className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer transition ${
-                      cfg.paper_width === w
-                        ? "bg-indigo-600 text-white border-indigo-500"
-                        : "bg-slate-950 text-slate-400 border-slate-800"
+                    onClick={() =>
+                      setCfg((p) => ({
+                        ...p,
+                        interface_type: iface.id,
+                        printer_name: null,
+                        usb_serial: null,
+                        endpoint:
+                          p.interface_type === iface.id
+                            ? p.endpoint
+                            : iface.id === "LAN"
+                            ? "192.168.1.100:9100"
+                            : iface.id === "USB"
+                            ? "04b8:0202"
+                            : iface.id === "OS"
+                            ? ""
+                            : "/dev/ttyUSB0",
+                      }))
+                    }
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      cfg.interface_type === iface.id
+                        ? "bg-indigo-600/15 border-indigo-500 text-white"
+                        : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
                     }`}
                   >
-                    {w}mm ({w === 58 ? "32 kol" : "48 kol"})
+                    <div className="text-xs font-bold">{iface.title}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{iface.sub}</div>
                   </button>
                 ))}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Endpoint / Alamat Perangkat Manual
+                </label>
+                <input
+                  type="text"
+                  value={cfg.endpoint}
+                  onChange={(e) =>
+                    setCfg((p) => ({
+                      ...p,
+                      endpoint: e.target.value,
+                      printer_name: null,
+                      usb_serial: null,
+                    }))
+                  }
+                  placeholder={endpointPlaceholder}
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-indigo-500"
+                />
               </div>
             </div>
           )}
         </div>
-
-        {cfg.interface_type === "SERIAL" && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-300 mr-2">
-              Lebar Kertas:
-            </span>
-            {([58, 80] as const).map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setCfg((p) => ({ ...p, paper_width: w }))}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                  cfg.paper_width === w
-                    ? "bg-indigo-600 text-white border-indigo-500"
-                    : "bg-slate-950 text-slate-400 border-slate-800"
-                }`}
-              >
-                {w}mm
-              </button>
-            ))}
-          </div>
-        )}
-
-        {devices && (
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-            <div className="font-semibold text-slate-300 flex items-center gap-1.5">
-              <Usb className="w-3.5 h-3.5 text-indigo-400" />
-              Perangkat Terdeteksi (klik untuk mengisi endpoint):
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {devices.serial_ports.map((sp) => (
-                <button
-                  key={sp}
-                  type="button"
-                  onClick={() =>
-                    setCfg((p) => ({
-                      ...p,
-                      interface_type: "SERIAL",
-                      endpoint: sp,
-                    }))
-                  }
-                  className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 font-mono text-[11px] text-emerald-300 cursor-pointer"
-                >
-                  SERIAL: {sp}
-                </button>
-              ))}
-              {devices.usb_devices.slice(0, 10).map((usb) => (
-                <button
-                  key={usb}
-                  type="button"
-                  onClick={() =>
-                    setCfg((p) => ({
-                      ...p,
-                      interface_type: "USB",
-                      endpoint: usb,
-                    }))
-                  }
-                  className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 font-mono text-[11px] text-indigo-300 cursor-pointer"
-                >
-                  USB: {usb}
-                </button>
-              ))}
-              {devices.serial_ports.length === 0 &&
-                devices.usb_devices.length === 0 && (
-                  <span className="text-slate-500">
-                    Tidak ada port serial/USB terdeteksi — mode simulasi aktif.
-                  </span>
-                )}
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-wrap gap-6 pt-1">
           <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
@@ -523,6 +800,22 @@ export const HardwareConfigForm: React.FC<{
                   placeholder="/dev/ttyACM0 atau COM4"
                   className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
                 />
+                {devices?.serial_port_details && devices.serial_port_details.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {devices.serial_port_details.map((sp) => (
+                      <button
+                        key={sp.port_name}
+                        type="button"
+                        onClick={() =>
+                          setCfg((p) => ({ ...p, scanner_port: sp.port_name }))
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300 cursor-pointer"
+                      >
+                        {sp.display_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">

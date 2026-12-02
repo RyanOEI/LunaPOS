@@ -9,7 +9,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { invalidateStockMovement } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
+import { mulQty } from "../pos/money";
 import type {
   ProductStockSummary,
   StockIssueInput,
@@ -203,11 +205,7 @@ export const StockIssueModal: React.FC<StockIssueModalProps> = ({
     setSubmitting(true);
     try {
       const result = await api.stockIssueCreate(payload);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["inventory-summary"] }),
-        queryClient.invalidateQueries({ queryKey: ["inventory-batches"] }),
-        queryClient.invalidateQueries({ queryKey: ["inventory-alerts"] }),
-      ]);
+      await invalidateStockMovement(queryClient);
 
       const locName =
         activeLocations.find((l) => l.id === locationId)?.name || "-";
@@ -360,7 +358,7 @@ export const StockIssueModal: React.FC<StockIssueModalProps> = ({
                 (u) => u.id === row.product_unit_id
               );
               const factor = Number(unitDetail?.factor_to_base || 1);
-              const qtyBase = (parseFloat(row.qty_input) || 0) * factor;
+              const qtyBase = mulQty(parseFloat(row.qty_input) || 0, factor);
               const availBase = getAvailableBaseQty(row.product_id);
 
               return (

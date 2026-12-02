@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Banknote, CheckCircle2, X } from "lucide-react";
+import { invalidateArApSettlement } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import type { DebtReceivableLedger } from "../../types/ar_ap";
 import type { PaymentMethod } from "../../types/pos";
@@ -77,7 +78,7 @@ export const SettlementModal: React.FC<SettlementModalProps> = ({
       let receiptText: string | null = null;
       if (printReceipt) {
         try {
-          const r = await api.arApPrintReceipt(res.payment_id, 80);
+          const r = await api.arApPrintReceipt(res.payment_id, null);
           receiptText = r.receipt_text;
         } catch {
           // Ignore preview failure
@@ -86,9 +87,7 @@ export const SettlementModal: React.FC<SettlementModalProps> = ({
       return { res, receiptText };
     },
     onSuccess: ({ res, receiptText }) => {
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-list"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-kpis"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-detail"] });
+      void invalidateArApSettlement(queryClient);
       onClose();
       if (receiptText && onSuccessReceipt) {
         onSuccessReceipt(receiptText, res.payment_number);

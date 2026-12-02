@@ -8,6 +8,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { invalidatePosVoid } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import type { SaleDetail, SaleSummary } from "../../types/pos";
 import { formatCurrency } from "./money";
@@ -56,15 +57,11 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
   const voidMutation = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       api.posVoidSale(id, reason),
-    onSuccess: () => {
+    onSuccess: async () => {
       setShowVoidBox(false);
       setVoidReason("");
       setVoidError(null);
-      queryClient.invalidateQueries({ queryKey: ["pos-sales"] });
-      queryClient.invalidateQueries({ queryKey: ["pos-sale-detail"] });
-      queryClient.invalidateQueries({ queryKey: ["pos-products"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-list"] });
-      queryClient.invalidateQueries({ queryKey: ["ar-ap-kpis"] });
+      await invalidatePosVoid(queryClient);
     },
     onError: (err) => {
       setVoidError(String(err));
@@ -75,7 +72,7 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
 
   const handlePrint = async (saleId: string, invoiceNo: string) => {
     try {
-      const res = await api.posPrintReceipt(saleId, 80);
+      const res = await api.posPrintReceipt(saleId, null);
       onOpenReceipt(saleId, invoiceNo, res.receipt_text);
     } catch (e) {
       setVoidError(String(e));

@@ -92,6 +92,25 @@ export function roundQty(val: number | string): number {
   return decToNumber(roundHalfUp(parseDec(val), 4));
 }
 
+export function addQty(a: number | string, b: number | string): number {
+  const [ac, bc, scale] = alignAddSub(parseDec(a), parseDec(b));
+  return decToNumber(roundHalfUp({ coeff: ac + bc, scale }, 4));
+}
+
+export function mulQty(qty: number | string, factor: number | string): number {
+  const q = roundHalfUp(parseDec(qty), 4);
+  const f = roundHalfUp(parseDec(factor), 4);
+  return decToNumber(
+    roundHalfUp({ coeff: q.coeff * f.coeff, scale: q.scale + f.scale }, 4)
+  );
+}
+
+export function compareQty(a: number | string, b: number | string): number {
+  const ac = roundHalfUp(parseDec(a), 4).coeff;
+  const bc = roundHalfUp(parseDec(b), 4).coeff;
+  return ac < bc ? -1 : ac > bc ? 1 : 0;
+}
+
 export function toCents(val: number | string): bigint {
   return roundHalfUp(parseDec(val), 2).coeff;
 }
