@@ -105,7 +105,7 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
         &pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await

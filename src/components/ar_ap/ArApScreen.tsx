@@ -94,7 +94,7 @@ export const ArApScreen: React.FC<{ currencyCode?: string }> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-800/80">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-gradient-to-br from-purple-600/30 to-slate-900 border border-purple-500/30 text-purple-400">
+          <div className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-purple-400">
             <CreditCard className="w-6 h-6" />
           </div>
           <div>
@@ -111,7 +111,7 @@ export const ArApScreen: React.FC<{ currencyCode?: string }> = ({
           <button
             type="button"
             onClick={() => setManualModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white shadow-lg shadow-indigo-600/20 cursor-pointer self-start sm:self-auto"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white cursor-pointer self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
             Catat Hutang / Piutang Manual

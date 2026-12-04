@@ -77,7 +77,7 @@ export const MasterDataLayout: React.FC = () => {
       {/* Module Title Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-slate-800/80">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-gradient-to-br from-indigo-600/30 to-slate-900 border border-indigo-500/30 text-indigo-400 shadow-md shadow-indigo-600/10">
+          <div className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-indigo-400">
             <Boxes className="w-6 h-6" />
           </div>
           <div>
@@ -101,7 +101,7 @@ export const MasterDataLayout: React.FC = () => {
                 onClick={() => setActiveSubTab(tab.id)}
                 className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   isActive
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
+                    ? "bg-indigo-600 text-white"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
                 }`}
               >

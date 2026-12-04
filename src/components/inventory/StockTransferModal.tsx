@@ -12,6 +12,7 @@ import {
 import { invalidateStockMovement } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import { mulQty } from "../pos/money";
+import { ProductSearchSelect } from "./ProductSearchSelect";
 import type {
   ProductStockSummary,
   StockTransferInput,
@@ -81,17 +82,13 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const createRow = (): TransferItemRow => {
-    const prod = activeProducts[0];
-    const baseUnit = prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
-    return {
-      key: `${Date.now()}-${Math.random()}`,
-      product_id: prod?.product.id || "",
-      product_unit_id: baseUnit?.id || "",
-      unit_id: baseUnit?.from_unit_id || "",
-      qty_input: "1",
-    };
-  };
+  const createRow = (): TransferItemRow => ({
+    key: `${Date.now()}-${Math.random()}`,
+    product_id: "",
+    product_unit_id: "",
+    unit_id: "",
+    qty_input: "1",
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -114,17 +111,37 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
     return Number(row?.total_qty_base || 0);
   };
 
-  const handleProductChange = (idx: number, productId: string) => {
+  const handleProductChange = (
+    idx: number,
+    productId: string,
+    matchedUnitId?: string
+  ) => {
+    if (!productId) {
+      setItems((prev) =>
+        prev.map((row, i) =>
+          i === idx
+            ? { ...row, product_id: "", product_unit_id: "", unit_id: "" }
+            : row
+        )
+      );
+      return;
+    }
     const prod = activeProducts.find((p) => p.product.id === productId);
-    const baseUnit = prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
+    const matchedUnit = matchedUnitId
+      ? prod?.units.find((u) => u.id === matchedUnitId && u.is_active)
+      : undefined;
+    const chosenUnit =
+      matchedUnit ||
+      prod?.units.find((u) => u.is_base_unit) ||
+      prod?.units[0];
     setItems((prev) =>
       prev.map((row, i) =>
         i === idx
           ? {
               ...row,
               product_id: productId,
-              product_unit_id: baseUnit?.id || "",
-              unit_id: baseUnit?.from_unit_id || "",
+              product_unit_id: chosenUnit?.id || "",
+              unit_id: chosenUnit?.from_unit_id || "",
             }
           : row
       )
@@ -326,15 +343,6 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
               <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
                 Item Ditransfer ({items.length})
               </h4>
-              <button
-                type="button"
-                onClick={() => setItems((prev) => [...prev, createRow()])}
-                disabled={activeProducts.length === 0}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Baris
-              </button>
             </div>
 
             {items.map((row, idx) => {
@@ -355,28 +363,28 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
                 >
                   <div className="md:col-span-5">
                     <label className="block text-[11px] text-slate-400 mb-1">
-                      Produk (Stok di Asal:{" "}
-                      <span
-                        className={
-                          availBase > 0 ? "text-emerald-400" : "text-rose-400"
-                        }
-                      >
-                        {availBase.toLocaleString("id-ID")}{" "}
-                        {prod?.base_unit_symbol || ""}
-                      </span>
-                      )
+                      Produk{prod ? (
+                        <>
+                          {" "}(Stok di Asal:{" "}
+                          <span
+                            className={
+                              availBase > 0 ? "text-emerald-400" : "text-rose-400"
+                            }
+                          >
+                            {availBase.toLocaleString("id-ID")}{" "}
+                            {prod.base_unit_symbol}
+                          </span>
+                          )
+                        </>
+                      ) : null}
                     </label>
-                    <select
+                    <ProductSearchSelect
+                      products={activeProducts}
                       value={row.product_id}
-                      onChange={(e) => handleProductChange(idx, e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
-                    >
-                      {activeProducts.map((p) => (
-                        <option key={p.product.id} value={p.product.id}>
-                          [{p.product.sku}] {p.product.name}
-                        </option>
-                      ))}
-                    </select>
+                      onSelect={(pid, matchedUnitId) =>
+                        handleProductChange(idx, pid, matchedUnitId)
+                      }
+                    />
                   </div>
 
                   <div className="md:col-span-3">
@@ -385,16 +393,21 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
                     </label>
                     <select
                       value={row.product_unit_id}
+                      disabled={!prod}
                       onChange={(e) => handleUnitChange(idx, e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                     >
-                      {prod?.units
-                        .filter((u) => u.is_active)
-                        .map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.from_unit_symbol} (×{Number(u.factor_to_base)})
-                          </option>
-                        ))}
+                      {!prod ? (
+                        <option value="">-- Pilih Produk --</option>
+                      ) : (
+                        prod.units
+                          .filter((u) => u.is_active)
+                          .map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.from_unit_symbol} (×{Number(u.factor_to_base)})
+                            </option>
+                          ))
+                      )}
                     </select>
                   </div>
 
@@ -435,6 +448,16 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
                 </div>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => setItems((prev) => [...prev, createRow()])}
+              disabled={activeProducts.length === 0}
+              className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/60 bg-slate-950/60 hover:bg-slate-800/60 disabled:opacity-40 text-indigo-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Baris
+            </button>
           </div>
 
           <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">

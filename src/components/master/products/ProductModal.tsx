@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Boxes, Loader2, Sparkles, X } from "lucide-react";
+import { AlertCircle, Boxes, Loader2, RefreshCw, X } from "lucide-react";
 import { api } from "../../../lib/tauri";
 import type {
   Category,
@@ -270,7 +270,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/40">
           <div className="flex items-center gap-2.5 text-white">
-            <div className="p-2 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/20">
+            <div className="p-2 rounded-lg bg-slate-800 text-indigo-400 border border-slate-700">
               <Boxes className="w-5 h-5" />
             </div>
             <div>
@@ -316,8 +316,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     onClick={handleGenerateSku}
                     className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
                   >
-                    <Sparkles className="w-3 h-3" />
-                    Auto-Generate
+                    <RefreshCw className="w-3 h-3" />
+                    Generate SKU
                   </button>
                 </div>
                 <input
@@ -398,10 +398,36 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
           </div>
 
-          {/* Section 2: Stock Thresholds */}
+          {/* Section 2: Chained Unit Conversion Builder */}
+          <div className="pt-4 border-t border-slate-800">
+            <UnitConversionBuilder
+              baseUnitId={baseUnitId}
+              availableUnits={availableUnits}
+              units={units}
+              onChange={(nextUnits, isValid, err) => {
+                setUnits(nextUnits);
+                setIsConversionValid(isValid);
+                setConversionError(err);
+                const reconciled = reconcileThresholdUnitIds(
+                  baseUnitId,
+                  nextUnits,
+                  minStockUnitId,
+                  reorderPointUnitId
+                );
+                if (reconciled.minStockUnitId !== minStockUnitId) {
+                  setMinStockUnitId(reconciled.minStockUnitId);
+                }
+                if (reconciled.reorderPointUnitId !== reorderPointUnitId) {
+                  setReorderPointUnitId(reconciled.reorderPointUnitId);
+                }
+              }}
+            />
+          </div>
+
+          {/* Section 3: Stock Thresholds */}
           <div className="space-y-4 pt-4 border-t border-slate-800">
             <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-              2. Batas Stok & Titik Pesan Ulang (ROP)
+              3. Batas Stok &amp; Reorder Point (ROP)
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -461,32 +487,6 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
           </div>
 
-          {/* Section 3: Chained Unit Conversion Builder */}
-          <div className="pt-4 border-t border-slate-800">
-            <UnitConversionBuilder
-              baseUnitId={baseUnitId}
-              availableUnits={availableUnits}
-              units={units}
-              onChange={(nextUnits, isValid, err) => {
-                setUnits(nextUnits);
-                setIsConversionValid(isValid);
-                setConversionError(err);
-                const reconciled = reconcileThresholdUnitIds(
-                  baseUnitId,
-                  nextUnits,
-                  minStockUnitId,
-                  reorderPointUnitId
-                );
-                if (reconciled.minStockUnitId !== minStockUnitId) {
-                  setMinStockUnitId(reconciled.minStockUnitId);
-                }
-                if (reconciled.reorderPointUnitId !== reorderPointUnitId) {
-                  setReorderPointUnitId(reconciled.reorderPointUnitId);
-                }
-              }}
-            />
-          </div>
-
           {/* Active status toggle */}
           {productWithUnits && (
             <div className="flex items-center gap-2.5 pt-2 border-t border-slate-800">
@@ -519,7 +519,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             <button
               type="submit"
               disabled={loading || !isConversionValid}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-indigo-600/20 cursor-pointer"
+              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {productWithUnits ? "Simpan Perubahan Produk" : "Simpan Produk"}

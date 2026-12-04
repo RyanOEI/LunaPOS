@@ -481,7 +481,7 @@ def test_f07_01_argon2_password_verification(test_db: DBClient):
     user = test_db.fetch_one("SELECT password_hash FROM users WHERE username = 'admin'")
     assert user is not None
     ph = PasswordHasher()
-    assert ph.verify(user["password_hash"], "admin123") is True
+    assert ph.verify(user["password_hash"], "admin") is True
 
 
 def test_f07_02_argon2_invalid_password_rejected(test_db: DBClient):

@@ -28,6 +28,63 @@ fn normalize_opt(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Validates a username (3-64 ASCII alphanumeric or `.` / `_` / `-`).
+pub(crate) fn validate_username(raw: &str) -> Result<String, AppError> {
+    let username = raw.trim().to_string();
+    if username.len() < 3 || username.len() > 64 {
+        return Err(AppError::Validation(
+            "Username harus 3 hingga 64 karakter".to_string(),
+        ));
+    }
+    if !username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return Err(AppError::Validation(
+            "Username hanya boleh berisi huruf, angka, titik (.), garis bawah (_), atau tanda hubung (-)"
+                .to_string(),
+        ));
+    }
+    Ok(username)
+}
+
+/// Validates and normalizes shared user profile fields (full_name, phone, email).
+pub(crate) fn validate_user_profile_fields(
+    raw_full_name: &str,
+    raw_phone: Option<String>,
+    raw_email: Option<String>,
+) -> Result<(String, Option<String>, Option<String>), AppError> {
+    let full_name = raw_full_name.trim().to_string();
+    if full_name.is_empty() {
+        return Err(AppError::Validation("Nama lengkap wajib diisi".to_string()));
+    }
+    if full_name.chars().count() > 150 {
+        return Err(AppError::Validation(
+            "Nama lengkap maksimal 150 karakter".to_string(),
+        ));
+    }
+
+    let phone = normalize_opt(raw_phone);
+    if let Some(ref p) = phone {
+        if p.chars().count() > 50 {
+            return Err(AppError::Validation(
+                "Nomor telepon maksimal 50 karakter".to_string(),
+            ));
+        }
+    }
+
+    let email = normalize_opt(raw_email);
+    if let Some(ref em) = email {
+        if em.chars().count() > 150 || !em.contains('@') {
+            return Err(AppError::Validation(
+                "Format email tidak valid (maksimal 150 karakter)".to_string(),
+            ));
+        }
+    }
+
+    Ok((full_name, phone, email))
+}
+
 fn dedup_uuids(ids: &[Uuid]) -> Vec<Uuid> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(ids.len());
@@ -525,54 +582,14 @@ pub async fn user_create(
     actor_username: &str,
     input: UserCreateInput,
 ) -> Result<UserListItem, AppError> {
-    let username = input.username.trim().to_string();
-    if username.len() < 3 || username.len() > 64 {
-        return Err(AppError::Validation(
-            "Username harus 3 hingga 64 karakter".to_string(),
-        ));
-    }
-    if !username
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    {
-        return Err(AppError::Validation(
-            "Username hanya boleh berisi huruf, angka, titik (.), garis bawah (_), atau tanda hubung (-)"
-                .to_string(),
-        ));
-    }
-
-    let full_name = input.full_name.trim().to_string();
-    if full_name.is_empty() {
-        return Err(AppError::Validation("Nama lengkap wajib diisi".to_string()));
-    }
-    if full_name.chars().count() > 150 {
-        return Err(AppError::Validation(
-            "Nama lengkap maksimal 150 karakter".to_string(),
-        ));
-    }
+    let username = validate_username(&input.username)?;
+    let (full_name, phone, email) =
+        validate_user_profile_fields(&input.full_name, input.phone, input.email)?;
 
     if input.password.len() < 6 {
         return Err(AppError::Validation(
             "Password awal minimal 6 karakter".to_string(),
         ));
-    }
-
-    let phone = normalize_opt(input.phone);
-    if let Some(ref p) = phone {
-        if p.chars().count() > 50 {
-            return Err(AppError::Validation(
-                "Nomor telepon maksimal 50 karakter".to_string(),
-            ));
-        }
-    }
-
-    let email = normalize_opt(input.email);
-    if let Some(ref em) = email {
-        if em.chars().count() > 150 || !em.contains('@') {
-            return Err(AppError::Validation(
-                "Format email tidak valid (maksimal 150 karakter)".to_string(),
-            ));
-        }
     }
 
     let is_active = input.is_active.unwrap_or(true);
@@ -667,33 +684,8 @@ pub async fn user_update(
     user_id: Uuid,
     input: UserUpdateInput,
 ) -> Result<UserListItem, AppError> {
-    let full_name = input.full_name.trim().to_string();
-    if full_name.is_empty() {
-        return Err(AppError::Validation("Nama lengkap wajib diisi".to_string()));
-    }
-    if full_name.chars().count() > 150 {
-        return Err(AppError::Validation(
-            "Nama lengkap maksimal 150 karakter".to_string(),
-        ));
-    }
-
-    let phone = normalize_opt(input.phone);
-    if let Some(ref p) = phone {
-        if p.chars().count() > 50 {
-            return Err(AppError::Validation(
-                "Nomor telepon maksimal 50 karakter".to_string(),
-            ));
-        }
-    }
-
-    let email = normalize_opt(input.email);
-    if let Some(ref em) = email {
-        if em.chars().count() > 150 || !em.contains('@') {
-            return Err(AppError::Validation(
-                "Format email tidak valid (maksimal 150 karakter)".to_string(),
-            ));
-        }
-    }
+    let (full_name, phone, email) =
+        validate_user_profile_fields(&input.full_name, input.phone, input.email)?;
 
     if user_id == actor_user_id && !input.is_active {
         return Err(AppError::Validation(

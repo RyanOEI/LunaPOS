@@ -348,28 +348,28 @@ export const UsersAndRbacScreen: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-slate-800/80">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-gradient-to-br from-indigo-600/30 to-slate-900 border border-indigo-500/30 text-indigo-400">
+          <div className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-indigo-400">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
             <h1 className="text-xl font-bold text-white tracking-tight">
-              Manajemen Pengguna &amp; Matriks RBAC
+              Manajemen Pengguna &amp; Hak Akses
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Kelola akun pengguna, reset password Argon2, serta matriks izin 22 hak akses per role
+              Kelola akun pengguna, reset password, dan hak akses per peran
             </p>
           </div>
         </div>
 
         {/* Sub-tab Switcher */}
-        <div className="flex items-center p-1 rounded-2xl bg-slate-900 border border-slate-800 self-start md:self-auto">
+        <div className="flex items-center p-1 rounded-xl bg-slate-900 border border-slate-800 self-start md:self-auto">
           {canViewUsers && (
             <button
               type="button"
               onClick={() => setActiveTab("users")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === "users"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
+                  ? "bg-indigo-600 text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
@@ -973,9 +973,7 @@ export const UsersAndRbacScreen: React.FC = () => {
               className="p-6 space-y-4 text-xs"
             >
               <p className="text-slate-400">
-                Password akan di-hash ulang menggunakan Argon2id dan pengguna akan
-                diwajibkan mengganti password saat login berikutnya (
-                <code className="text-amber-300">must_change_password = TRUE</code>).
+                Pengguna akan diminta mengganti password saat login berikutnya.
               </p>
 
               <div>

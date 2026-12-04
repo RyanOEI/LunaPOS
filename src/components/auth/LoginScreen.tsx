@@ -8,8 +8,8 @@ export const LoginScreen: React.FC = () => {
   const { currentProfile, initStatus, setSession, setScreen, disconnectDb } =
     useAuthStore();
 
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -73,21 +73,21 @@ export const LoginScreen: React.FC = () => {
         {/* Database Auto-init Banner Notice (if DB was newly created/seeded) */}
         {initStatus && initStatus.database_created && (
           <div className="mb-4 p-3 rounded-lg bg-emerald-950/60 border border-emerald-800 text-emerald-300 text-xs">
-            ✨ Database <strong>{currentProfile?.database_name}</strong> baru saja dibuat otomatis dan diinisialisasi dengan 30 tabel & data Super Admin.
+            Database <strong>{currentProfile?.database_name}</strong> baru saja diinisialisasi beserta akun Super Admin.
           </div>
         )}
 
         {/* Login Card */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-8">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-8">
           <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 mb-3 shadow-lg shadow-indigo-950/50">
-              <Lock className="w-7 h-7" />
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-indigo-400 border border-slate-700 mb-3">
+              <Lock className="w-6 h-6" />
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">
+            <h1 className="text-xl font-bold text-white tracking-tight">
               Masuk ke LunaPOS
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Gunakan akun Anda untuk mengakses sistem kasir & inventory
+              Masukkan akun Anda untuk mengakses sistem kasir dan stok
             </p>
           </div>
 
@@ -111,7 +111,7 @@ export const LoginScreen: React.FC = () => {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
+                  placeholder="Masukkan username"
                   className="w-full rounded-xl bg-slate-800 border border-slate-700 pl-9 pr-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
@@ -130,7 +130,7 @@ export const LoginScreen: React.FC = () => {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Masukkan password"
                   className="w-full rounded-xl bg-slate-800 border border-slate-700 pl-9 pr-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
@@ -139,18 +139,12 @@ export const LoginScreen: React.FC = () => {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-950/40 mt-6 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition flex items-center justify-center gap-2 mt-6 cursor-pointer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              Masuk Sistem
+              Masuk
             </button>
           </form>
-
-          <div className="mt-6 pt-4 border-t border-slate-800/80 text-center">
-            <span className="text-[11px] text-slate-500">
-              Default Super Admin: <strong>admin</strong> / <strong>admin123</strong>
-            </span>
-          </div>
         </div>
       </div>
 

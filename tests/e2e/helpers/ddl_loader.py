@@ -582,7 +582,7 @@ def apply_schema(conn):
     conn.commit()
 
 
-def apply_seeds(conn, default_admin_password="admin123"):
+def apply_seeds(conn, default_admin_password="admin"):
     """Seeds Super Admin role, all permissions, default user, store settings, and default location idempotently."""
     ph = PasswordHasher()
     hashed_pwd = ph.hash(default_admin_password)
@@ -644,7 +644,7 @@ def apply_seeds(conn, default_admin_password="admin123"):
 def truncate_transactional_tables(conn):
     """Cleanly resets DB to pristine seeded state between tests."""
     ph = PasswordHasher()
-    admin_pwd_hash = ph.hash("admin123")
+    admin_pwd_hash = ph.hash("admin")
     with conn.cursor() as cur:
         cur.execute("""
             TRUNCATE TABLE

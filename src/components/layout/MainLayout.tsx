@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
-  Layers,
   LayoutDashboard,
   Settings,
   ShieldCheck,
@@ -74,20 +73,20 @@ export const MainLayout: React.FC = () => {
         <main className="flex-1 overflow-y-auto p-8 bg-slate-950">
           {activeTab === "dashboard" && (
             <div className="max-w-6xl mx-auto space-y-8">
-              {/* Welcome Banner */}
-              <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-900/50 via-slate-900 to-slate-900 border border-indigo-800/40 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+              {/* Welcome Header */}
+              <div className="p-6 rounded-xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-2xl font-bold text-white tracking-tight">
-                    Selamat Datang, {session?.full_name}!
+                  <h1 className="text-xl font-bold text-white tracking-tight">
+                    Selamat Datang, {session?.full_name}
                   </h1>
                   <p className="text-xs text-slate-400 mt-1">
-                    Sistem Kasir (POS) & Manajemen Persediaan LunaPOS aktif dan siap digunakan.
+                    Pilih menu di bawah atau di panel kiri untuk memulai pekerjaan.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1.5">
+                  <span className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-indigo-400" />
-                    Role: {session?.role_name}
+                    Peran: {session?.role_name}
                   </span>
                 </div>
               </div>
@@ -95,7 +94,7 @@ export const MainLayout: React.FC = () => {
               {/* Status Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Store Profile Card */}
-                <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+                <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-400">
                       Identitas Toko
@@ -105,7 +104,7 @@ export const MainLayout: React.FC = () => {
                     </div>
                   </div>
                   <div>
-                    <div className="text-lg font-bold text-white">
+                    <div className="text-base font-bold text-white">
                       {storeSettings?.store_name || "LunaPOS Store"}
                     </div>
                     <div className="text-xs text-slate-400 mt-1 truncate">
@@ -118,17 +117,17 @@ export const MainLayout: React.FC = () => {
                 </div>
 
                 {/* Database Profile Card */}
-                <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+                <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-400">
-                      Database Aktif
+                      Koneksi Database
                     </span>
-                    <div className="p-2 rounded-lg bg-emerald-950/60 text-emerald-400">
+                    <div className="p-2 rounded-lg bg-slate-800 text-emerald-400">
                       <Database className="w-4 h-4" />
                     </div>
                   </div>
                   <div>
-                    <div className="text-lg font-bold text-white truncate">
+                    <div className="text-base font-bold text-white truncate">
                       {currentProfile?.profile_name || "PostgreSQL"}
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
@@ -136,30 +135,30 @@ export const MainLayout: React.FC = () => {
                     </div>
                     <div className="text-xs text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Database: {currentProfile?.database_name}
+                      Terhubung: {currentProfile?.database_name}
                     </div>
                   </div>
                 </div>
 
-                {/* Schema & Permissions Card */}
-                <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+                {/* Permissions Card */}
+                <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-400">
-                      Skema & Hak Akses
+                      Hak Akses Akun
                     </span>
-                    <div className="p-2 rounded-lg bg-indigo-950/60 text-indigo-400">
-                      <Layers className="w-4 h-4" />
+                    <div className="p-2 rounded-lg bg-slate-800 text-indigo-400">
+                      <ShieldCheck className="w-4 h-4" />
                     </div>
                   </div>
                   <div>
-                    <div className="text-lg font-bold text-white">
-                      30 Tabel & 3 View
+                    <div className="text-base font-bold text-white">
+                      {session?.role_name || "-"}
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
-                      Idempoten terverifikasi di PostgreSQL
+                      Login sebagai @{session?.username}
                     </div>
                     <div className="text-xs text-indigo-400 font-medium mt-0.5">
-                      {session?.permissions.length || 0} Izin Granular Terdaftar
+                      {session?.permissions.length || 0} Hak Akses Aktif
                     </div>
                   </div>
                 </div>
@@ -183,7 +182,7 @@ export const MainLayout: React.FC = () => {
                         Buka Kasir POS
                       </div>
                       <div className="text-xs text-slate-400">
-                        Mulai transaksi penjualan shift-free
+                        Transaksi penjualan dan pembayaran kasir
                       </div>
                     </button>
                   )}
@@ -251,7 +250,7 @@ export const MainLayout: React.FC = () => {
                         Laporan Bisnis
                       </div>
                       <div className="text-xs text-slate-400">
-                        7 laporan analitik & export Excel (.xlsx)
+                        Penjualan, laba kotor, stok &amp; export Excel
                       </div>
                     </button>
                   )}
@@ -268,7 +267,7 @@ export const MainLayout: React.FC = () => {
                         Pengguna & RBAC
                       </div>
                       <div className="text-xs text-slate-400">
-                        Kelola user, role & matriks 22 izin
+                        Atur pengguna, peran dan hak akses
                       </div>
                     </button>
                   )}
@@ -293,13 +292,13 @@ export const MainLayout: React.FC = () => {
               </div>
 
               {/* Active Permissions Matrix */}
-              <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-white">
-                    Matriks Izin Sesi Anda
+                    Daftar Izin Sesi Anda
                   </h3>
                   <span className="text-xs text-slate-500">
-                    Sistem RBAC Dual-Layer Aktif
+                    Hak Akses Aktif
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -308,7 +307,7 @@ export const MainLayout: React.FC = () => {
                       key={perm}
                       className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300"
                     >
-                      ✓ {perm}
+                      {perm}
                     </span>
                   ))}
                 </div>

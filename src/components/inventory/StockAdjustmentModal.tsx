@@ -11,6 +11,7 @@ import {
 import { invalidateStockMovement } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
 import { mulQty } from "../pos/money";
+import { ProductSearchSelect } from "./ProductSearchSelect";
 import type {
   AdjustmentDirection,
   BatchUnitRow,
@@ -90,21 +91,17 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const createRow = (): AdjustmentItemRow => {
-    const prod = activeProducts[0];
-    const baseUnit = prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
-    return {
-      key: `${Date.now()}-${Math.random()}`,
-      product_id: prod?.product.id || "",
-      product_unit_id: baseUnit?.id || "",
-      unit_id: baseUnit?.from_unit_id || "",
-      direction: "IN",
-      qty_input: "1",
-      unit_cost_base: "0",
-      batch_number: "",
-      expiry_date: "",
-    };
-  };
+  const createRow = (): AdjustmentItemRow => ({
+    key: `${Date.now()}-${Math.random()}`,
+    product_id: "",
+    product_unit_id: "",
+    unit_id: "",
+    direction: "IN",
+    qty_input: "1",
+    unit_cost_base: "0",
+    batch_number: "",
+    expiry_date: "",
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -138,17 +135,43 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     return list;
   };
 
-  const handleProductChange = (idx: number, productId: string) => {
+  const handleProductChange = (
+    idx: number,
+    productId: string,
+    matchedUnitId?: string
+  ) => {
+    if (!productId) {
+      setItems((prev) =>
+        prev.map((row, i) =>
+          i === idx
+            ? {
+                ...row,
+                product_id: "",
+                product_unit_id: "",
+                unit_id: "",
+                batch_number: "",
+              }
+            : row
+        )
+      );
+      return;
+    }
     const prod = activeProducts.find((p) => p.product.id === productId);
-    const baseUnit = prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
+    const matchedUnit = matchedUnitId
+      ? prod?.units.find((u) => u.id === matchedUnitId && u.is_active)
+      : undefined;
+    const chosenUnit =
+      matchedUnit ||
+      prod?.units.find((u) => u.is_base_unit) ||
+      prod?.units[0];
     setItems((prev) =>
       prev.map((row, i) =>
         i === idx
           ? {
               ...row,
               product_id: productId,
-              product_unit_id: baseUnit?.id || "",
-              unit_id: baseUnit?.from_unit_id || "",
+              product_unit_id: chosenUnit?.id || "",
+              unit_id: chosenUnit?.from_unit_id || "",
               batch_number: "",
             }
           : row
@@ -348,15 +371,6 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
               <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
                 Item Penyesuaian ({items.length})
               </h4>
-              <button
-                type="button"
-                onClick={() => setItems((prev) => [...prev, createRow()])}
-                disabled={activeProducts.length === 0}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Baris
-              </button>
             </div>
 
             {items.map((row, idx) => {
@@ -433,19 +447,13 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                       <label className="block text-[11px] text-slate-400 mb-1">
                         Produk
                       </label>
-                      <select
+                      <ProductSearchSelect
+                        products={activeProducts}
                         value={row.product_id}
-                        onChange={(e) =>
-                          handleProductChange(idx, e.target.value)
+                        onSelect={(pid, matchedUnitId) =>
+                          handleProductChange(idx, pid, matchedUnitId)
                         }
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
-                      >
-                        {activeProducts.map((p) => (
-                          <option key={p.product.id} value={p.product.id}>
-                            [{p.product.sku}] {p.product.name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div>
@@ -454,16 +462,21 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                       </label>
                       <select
                         value={row.product_unit_id}
+                        disabled={!prod}
                         onChange={(e) => handleUnitChange(idx, e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                       >
-                        {prod?.units
-                          .filter((u) => u.is_active)
-                          .map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.from_unit_symbol} (×{Number(u.factor_to_base)})
-                            </option>
-                          ))}
+                        {!prod ? (
+                          <option value="">-- Pilih Produk --</option>
+                        ) : (
+                          prod.units
+                            .filter((u) => u.is_active)
+                            .map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.from_unit_symbol} (×{Number(u.factor_to_base)})
+                              </option>
+                            ))
+                        )}
                       </select>
                     </div>
 
@@ -561,6 +574,16 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                 </div>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => setItems((prev) => [...prev, createRow()])}
+              disabled={activeProducts.length === 0}
+              className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/60 bg-slate-950/60 hover:bg-slate-800/60 disabled:opacity-40 text-indigo-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Baris
+            </button>
           </div>
 
           <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">

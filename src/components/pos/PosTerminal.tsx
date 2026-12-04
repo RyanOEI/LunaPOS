@@ -10,7 +10,6 @@ import {
   Printer,
   Search,
   ShoppingCart,
-  Sparkles,
   User,
 } from "lucide-react";
 import {
@@ -997,7 +996,7 @@ export const PosTerminal: React.FC = () => {
         <div className="lg:col-span-4 space-y-4">
           <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-400" />
+              <User className="w-4 h-4 text-indigo-400" />
               Ringkasan &amp; Pelanggan
             </h2>
 

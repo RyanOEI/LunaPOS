@@ -48,6 +48,8 @@ pub fn run() {
             auth_change_password,
             auth_get_session,
             auth_logout,
+            auth_get_own_profile,
+            auth_update_own_profile,
             // RBAC & User Management commands
             permission_list,
             role_list,

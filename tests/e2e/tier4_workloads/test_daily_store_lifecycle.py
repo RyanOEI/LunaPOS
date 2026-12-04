@@ -158,7 +158,7 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     admin_user = test_db.fetch_one("SELECT id, username, password_hash FROM users WHERE username = 'admin'")
     assert admin_user is not None
     ph = PasswordHasher()
-    assert ph.verify(admin_user["password_hash"], "admin123") is True
+    assert ph.verify(admin_user["password_hash"], "admin") is True
 
     cashier_user = test_db.fetch_one("SELECT id, username, password_hash FROM users WHERE username = 'cashier_budi'")
     assert cashier_user is not None

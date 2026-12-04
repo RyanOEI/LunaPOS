@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use lunapos_lib::app_state::AppState;
+use lunapos_lib::commands::auth_cmd::{get_own_profile_with_state, update_own_profile_with_state};
 use lunapos_lib::db::init::initialize_database;
 use lunapos_lib::error::AppError;
 use lunapos_lib::models::auth::{
-    AuthSession, DatabaseProfile, LoginRequest, RoleCreateInput, RoleUpdateInput, UserCreateInput,
-    UserResetPasswordInput, UserUpdateInput,
+    AuthSession, DatabaseProfile, LoginRequest, RoleCreateInput, RoleUpdateInput,
+    UpdateOwnProfileRequest, UserCreateInput, UserResetPasswordInput, UserUpdateInput,
 };
 use lunapos_lib::models::master::{
     CategoryInput, ProductCreateInput, ProductUnitInput, StorageLocationInput, UnitInput,
@@ -78,7 +79,7 @@ async fn get_admin_session(pool: &PgPool) -> AuthSession {
         pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await
@@ -1129,6 +1130,211 @@ async fn test_inventory_only_master_list_access_and_audit_export_rbac_boundary()
     .unwrap();
     state.set_session(Some(aud_session)).await;
     assert!(state.require_permission("audit.view").await.is_ok());
+
+    teardown_test_db(pool, profile, db_name).await;
+}
+
+#[tokio::test]
+async fn test_self_service_own_profile_update_and_username_password_guard() {
+    let (pool, profile, db_name) = setup_test_db().await;
+    let admin = get_admin_session(&pool).await;
+
+    let perms = permission_list(&pool).await.unwrap();
+    let pos_access_id = perms.iter().find(|p| p.code == "pos.access").unwrap().id;
+    let cashier_role = role_create(
+        &pool,
+        admin.user_id,
+        &admin.username,
+        RoleCreateInput {
+            name: "Kasir Self Profile".to_string(),
+            description: None,
+            permission_ids: vec![pos_access_id],
+        },
+    )
+    .await
+    .unwrap();
+
+    // Non-admin user without users.manage permission
+    let kasir = user_create(
+        &pool,
+        admin.user_id,
+        &admin.username,
+        UserCreateInput {
+            username: "kasir_satu".to_string(),
+            full_name: "Kasir Satu".to_string(),
+            phone: Some("0811111".to_string()),
+            email: Some("kasir1@toko.id".to_string()),
+            password: "password123".to_string(),
+            role_id: cashier_role.id,
+            is_active: Some(true),
+            must_change_password: Some(false),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Another user to test uniqueness rejection
+    user_create(
+        &pool,
+        admin.user_id,
+        &admin.username,
+        UserCreateInput {
+            username: "kasir_dua".to_string(),
+            full_name: "Kasir Dua".to_string(),
+            phone: None,
+            email: Some("kasir2@toko.id".to_string()),
+            password: "password123".to_string(),
+            role_id: cashier_role.id,
+            is_active: Some(true),
+            must_change_password: Some(false),
+        },
+    )
+    .await
+    .unwrap();
+
+    let kasir_session = auth_service::login(
+        &pool,
+        LoginRequest {
+            username: "kasir_satu".to_string(),
+            password: "password123".to_string(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let state = AppState::new(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    state.set_pool(Some(pool.clone())).await;
+    state.set_session(Some(kasir_session)).await;
+
+    // 1. Logged-in cashier can read own profile without users.manage
+    let fetched = get_own_profile_with_state(&state).await.unwrap();
+    assert_eq!(fetched.user_id, kasir.id);
+    assert_eq!(fetched.username, "kasir_satu");
+    assert_eq!(fetched.role_name, "Kasir Self Profile");
+
+    // 2. Updating full_name, phone, email without changing username works with no password
+    let res1 = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_satu".to_string(),
+            full_name: "Kasir Satu Updated".to_string(),
+            phone: Some("0899999".to_string()),
+            email: Some("kasir1.new@toko.id".to_string()),
+            current_password: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res1.profile.full_name, "Kasir Satu Updated");
+    assert_eq!(res1.profile.phone.as_deref(), Some("0899999"));
+    assert_eq!(res1.session.full_name, "Kasir Satu Updated");
+    assert_eq!(
+        state.get_session().await.unwrap().full_name,
+        "Kasir Satu Updated"
+    );
+
+    // 3. Changing username without current_password OR with wrong password is rejected
+    let no_pwd = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_baru".to_string(),
+            full_name: "Kasir Satu Updated".to_string(),
+            phone: None,
+            email: None,
+            current_password: None,
+        },
+    )
+    .await;
+    assert!(matches!(no_pwd, Err(AppError::Auth(_))));
+
+    let wrong_pwd = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_baru".to_string(),
+            full_name: "Kasir Satu Updated".to_string(),
+            phone: None,
+            email: None,
+            current_password: Some("wrongpass".to_string()),
+        },
+    )
+    .await;
+    assert!(matches!(wrong_pwd, Err(AppError::Auth(_))));
+
+    // 4. Duplicate username or email against another user is rejected even with valid password
+    let dup_user = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_dua".to_string(),
+            full_name: "Kasir Satu Updated".to_string(),
+            phone: None,
+            email: None,
+            current_password: Some("password123".to_string()),
+        },
+    )
+    .await;
+    assert!(matches!(dup_user, Err(AppError::Validation(_))));
+
+    let dup_email = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_satu".to_string(),
+            full_name: "Kasir Satu Updated".to_string(),
+            phone: None,
+            email: Some("KASIR2@TOKO.ID".to_string()),
+            current_password: Some("password123".to_string()),
+        },
+    )
+    .await;
+    assert!(matches!(dup_email, Err(AppError::Validation(_))));
+
+    // 5. Valid current_password allows username change and refreshes AppState session + DB + audit
+    let res2 = update_own_profile_with_state(
+        &state,
+        UpdateOwnProfileRequest {
+            username: "kasir_baru".to_string(),
+            full_name: "Kasir Baru".to_string(),
+            phone: Some("08123456".to_string()),
+            email: Some("kasir1.new@toko.id".to_string()),
+            current_password: Some("password123".to_string()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res2.profile.username, "kasir_baru");
+    assert_eq!(res2.session.username, "kasir_baru");
+    assert_eq!(state.get_session().await.unwrap().username, "kasir_baru");
+
+    // Verify login works with the new username and old username fails
+    assert!(auth_service::login(
+        &pool,
+        LoginRequest {
+            username: "kasir_satu".to_string(),
+            password: "password123".to_string(),
+        },
+    )
+    .await
+    .is_err());
+
+    let relogin = auth_service::login(
+        &pool,
+        LoginRequest {
+            username: "kasir_baru".to_string(),
+            password: "password123".to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(relogin.user_id, kasir.id);
+    assert_eq!(relogin.full_name, "Kasir Baru");
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_logs WHERE action = 'UPDATE_PROFILE' AND entity_name = 'users' AND user_id = $1",
+    )
+    .bind(kasir.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_count, 2);
 
     teardown_test_db(pool, profile, db_name).await;
 }

@@ -38,6 +38,29 @@ export interface AuthSession {
   must_change_password: boolean;
 }
 
+export interface UserProfile {
+  user_id: string;
+  username: string;
+  full_name: string;
+  phone?: string | null;
+  email?: string | null;
+  role_name: string;
+  last_login_at?: string | null;
+}
+
+export interface UpdateOwnProfileRequest {
+  username: string;
+  full_name: string;
+  phone?: string | null;
+  email?: string | null;
+  current_password?: string | null;
+}
+
+export interface UpdateOwnProfileResult {
+  profile: UserProfile;
+  session: AuthSession;
+}
+
 export interface StoreSettings {
   id: string;
   store_name: string;

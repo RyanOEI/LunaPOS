@@ -14,6 +14,11 @@ import {
 } from "../../src/components/pos/cartLogic.ts";
 import { resolvePosShortcut } from "../../src/components/pos/posShortcuts.ts";
 import { reconcileThresholdUnitIds } from "../../src/components/master/products/productThresholdUtils.ts";
+import {
+  filterProductsByQuery,
+  resolveExactBarcodeOrSingleMatch,
+} from "../../src/components/inventory/productSearchUtils.ts";
+import type { ProductWithUnits } from "../../src/types/master.ts";
 
 test("T5-03: cart_float_precision_0_1_plus_0_2 avoids IEEE-754 false overStock", () => {
   assert.equal(addQty(0.1, 0.2), 0.3);
@@ -258,4 +263,122 @@ test("T5-13: line discount PCT > 100 clamps discount_raw and preserves discount_
     discount_amount: 2000,
   });
   assert.ok(afterQtyDrop.discount_amount <= reducedQtyGross);
+});
+
+test("ProductSearchSelect utils match by name, SKU, and barcode (with unit resolution)", () => {
+  const sampleProducts: ProductWithUnits[] = [
+    {
+      product: {
+        id: "p1",
+        sku: "IND-001",
+        name: "Indomie Goreng Original",
+        description: null,
+        category_id: "c1",
+        base_unit_id: "u-pcs",
+        min_stock_qty: 5,
+        min_stock_unit_id: "u-pcs",
+        reorder_point_qty: 10,
+        reorder_point_unit_id: "u-pcs",
+        is_active: true,
+        created_at: "",
+        updated_at: "",
+      },
+      category_name: "Makanan",
+      base_unit_symbol: "Pcs",
+      units: [
+        {
+          id: "pu1-pcs",
+          product_id: "p1",
+          from_unit_id: "u-pcs",
+          from_unit_name: "Pieces",
+          from_unit_symbol: "Pcs",
+          to_unit_id: "u-pcs",
+          to_unit_symbol: "Pcs",
+          conversion_factor: 1,
+          factor_to_base: 1,
+          barcode: "8991001",
+          selling_price: 3500,
+          is_base_unit: true,
+          is_active: true,
+        },
+        {
+          id: "pu1-dus",
+          product_id: "p1",
+          from_unit_id: "u-dus",
+          from_unit_name: "Dus",
+          from_unit_symbol: "Dus",
+          to_unit_id: "u-pcs",
+          to_unit_symbol: "Pcs",
+          conversion_factor: 40,
+          factor_to_base: 40,
+          barcode: "8991040",
+          selling_price: 130000,
+          is_base_unit: false,
+          is_active: true,
+        },
+      ],
+    },
+    {
+      product: {
+        id: "p2",
+        sku: "KOPI-02",
+        name: "Kopi Hitam Sachet",
+        description: null,
+        category_id: "c1",
+        base_unit_id: "u-pcs",
+        min_stock_qty: 10,
+        min_stock_unit_id: "u-pcs",
+        reorder_point_qty: 20,
+        reorder_point_unit_id: "u-pcs",
+        is_active: true,
+        created_at: "",
+        updated_at: "",
+      },
+      category_name: "Minuman",
+      base_unit_symbol: "Pcs",
+      units: [
+        {
+          id: "pu2-pcs",
+          product_id: "p2",
+          from_unit_id: "u-pcs",
+          from_unit_name: "Pieces",
+          from_unit_symbol: "Pcs",
+          to_unit_id: "u-pcs",
+          to_unit_symbol: "Pcs",
+          conversion_factor: 1,
+          factor_to_base: 1,
+          barcode: "8882001",
+          selling_price: 2000,
+          is_base_unit: true,
+          is_active: true,
+        },
+      ],
+    },
+  ];
+
+  // Empty query returns all
+  assert.equal(filterProductsByQuery(sampleProducts, "   ").length, 2);
+
+  // Filter by unit barcode
+  const byDusBarcode = filterProductsByQuery(sampleProducts, "8991040");
+  assert.equal(byDusBarcode.length, 1);
+  assert.equal(byDusBarcode[0].product.id, "p1");
+
+  // Exact barcode scan resolves both product and specific scanned product_unit_id
+  const exactBarcode = resolveExactBarcodeOrSingleMatch(sampleProducts, "8991040");
+  assert.deepEqual(exactBarcode?.product.product.id, "p1");
+  assert.deepEqual(exactBarcode?.matchedUnitId, "pu1-dus");
+
+  // Exact SKU scan resolves product without overriding base unit
+  const exactSku = resolveExactBarcodeOrSingleMatch(sampleProducts, "kopi-02");
+  assert.equal(exactSku?.product.product.id, "p2");
+  assert.equal(exactSku?.matchedUnitId, undefined);
+
+  // Single substring match resolves product
+  const singleSub = resolveExactBarcodeOrSingleMatch(sampleProducts, "Goreng");
+  assert.equal(singleSub?.product.product.id, "p1");
+
+  // Ambiguous empty/no match returns null
+  assert.equal(resolveExactBarcodeOrSingleMatch(sampleProducts, ""), null);
+  assert.equal(resolveExactBarcodeOrSingleMatch(sampleProducts, "TIDAK-ADA"), null);
 });

@@ -100,10 +100,10 @@ export const ProfileSelector: React.FC = () => {
       <div className="w-full max-w-3xl">
         {/* Header */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 mb-4 shadow-lg shadow-indigo-950/50">
-            <Database className="w-8 h-8" />
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-xl bg-slate-900 text-indigo-400 border border-slate-800 mb-4">
+            <Database className="w-7 h-7" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">
+          <h1 className="text-2xl font-bold tracking-tight text-white">
             LunaPOS Database Manager
           </h1>
           <p className="mt-2 text-sm text-slate-400">
@@ -243,7 +243,7 @@ export const ProfileSelector: React.FC = () => {
 
         {/* Footer info */}
         <div className="mt-6 text-center text-xs text-slate-500">
-          Profil disimpan lokal dengan enkripsi AES-256-GCM di direktori konfigurasi aplikasi.
+          Profil koneksi tersimpan terenkripsi di perangkat ini.
         </div>
       </div>
 

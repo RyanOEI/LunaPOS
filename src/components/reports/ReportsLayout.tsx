@@ -395,7 +395,7 @@ export const ReportsLayout: React.FC<{
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-700 text-white shadow-lg shadow-indigo-950/60">
+          <div className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-indigo-400">
             <BarChart3 className="w-6 h-6" />
           </div>
           <div>
@@ -422,7 +422,7 @@ export const ReportsLayout: React.FC<{
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold border whitespace-nowrap flex items-center gap-2 transition cursor-pointer ${
                 active
-                  ? "bg-indigo-600 text-white border-indigo-500 shadow-lg shadow-indigo-950/50"
+                  ? "bg-indigo-600 text-white border-indigo-500"
                   : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:bg-slate-800/70"
               }`}
             >

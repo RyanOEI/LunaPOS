@@ -291,25 +291,13 @@ export const UnitConversionBuilder: React.FC<UnitConversionBuilderProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h4 className="text-sm font-bold text-white flex items-center gap-2">
-            Rantai Konversi Satuan & Harga Jual
-          </h4>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Tentukan harga jual dan barcode untuk masing-masing satuan bertingkat (misal Dus → Pack → Pcs).
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleAddRow}
-          disabled={usedFromUnitIds.size >= availableUnits.length}
-          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Tambah Satuan
-        </button>
+      <div>
+        <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+          2. Satuan &amp; Harga Jual
+        </h4>
+        <p className="text-xs text-slate-400 mt-0.5">
+          Tentukan harga jual dan barcode untuk tiap satuan bertingkat (misal Dus → Pack → Pcs).
+        </p>
       </div>
 
       {/* Validation Status Banner */}
@@ -455,6 +443,8 @@ export const UnitConversionBuilder: React.FC<UnitConversionBuilderProps> = ({
                     min="0"
                     step="100"
                     value={row.selling_price}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onClick={(e) => e.currentTarget.select()}
                     onChange={(e) =>
                       handleRowChange(index, {
                         selling_price: parseFloat(e.target.value) || 0,
@@ -484,9 +474,9 @@ export const UnitConversionBuilder: React.FC<UnitConversionBuilderProps> = ({
               {!row.is_base_unit && factorToBase !== undefined && (
                 <div className="mt-2.5 pt-2 border-t border-slate-800/60 flex items-center gap-2">
                   <span className="text-[10px] text-slate-400 font-medium">
-                    Hasil kalkulasi otomatis:
+                    Konversi:
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[10px] font-bold font-mono">
+                  <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-indigo-300 text-[10px] font-bold font-mono">
                     1 {fromUnit?.symbol} = {factorToBase} {baseUnit?.symbol}
                   </span>
                 </div>
@@ -494,6 +484,18 @@ export const UnitConversionBuilder: React.FC<UnitConversionBuilderProps> = ({
             </div>
           );
         })}
+      </div>
+
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={handleAddRow}
+          disabled={usedFromUnitIds.size >= availableUnits.length}
+          className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/60 bg-slate-950/60 hover:bg-slate-800/60 disabled:opacity-40 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Tambah Satuan
+        </button>
       </div>
     </div>
   );

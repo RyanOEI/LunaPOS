@@ -41,7 +41,7 @@ export const SettingsLayout: React.FC<{
     <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-slate-700 to-indigo-700 text-white shadow-lg">
+          <div className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-indigo-400">
             <Settings className="w-6 h-6" />
           </div>
           <div>
@@ -68,7 +68,7 @@ export const SettingsLayout: React.FC<{
             }`}
           >
             <Store className="w-4 h-4" />
-            Profil Toko & Pajak
+            Profil Toko
           </button>
         )}
         {canHardware && (

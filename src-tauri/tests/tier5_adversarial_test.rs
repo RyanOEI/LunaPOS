@@ -90,7 +90,7 @@ async fn admin_id(pool: &PgPool) -> Uuid {
         pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await
@@ -266,7 +266,7 @@ async fn test_tier5_stale_session_rejected_after_user_deactivation_and_role_revo
         &pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await
@@ -1746,7 +1746,7 @@ async fn test_tier5_deactivated_user_change_password_rejected_and_clears_session
         &pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await

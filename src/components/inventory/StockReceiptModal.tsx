@@ -5,12 +5,13 @@ import {
   ArrowDownLeft,
   Loader2,
   Plus,
-  Sparkles,
+  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
 import { invalidateStockReceipt } from "../../lib/queryInvalidation";
 import { api } from "../../lib/tauri";
+import { ProductSearchSelect } from "./ProductSearchSelect";
 import {
   addMoney,
   calcLineGross,
@@ -103,12 +104,11 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
       .toUpperCase()}`;
 
   const createRowForProduct = (prod?: ProductWithUnits): ReceiptItemRow => {
-    const chosen = prod || activeProducts[0];
     const baseUnit =
-      chosen?.units.find((u) => u.is_base_unit) || chosen?.units[0];
+      prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
     return {
       key: `${Date.now()}-${Math.random()}`,
-      product_id: chosen?.product.id || "",
+      product_id: prod?.product.id || "",
       product_unit_id: baseUnit?.id || "",
       unit_id: baseUnit?.from_unit_id || "",
       qty_input: "1",
@@ -133,7 +133,7 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
 
     const prefillProd = prefillProductId
       ? activeProducts.find((p) => p.product.id === prefillProductId)
-      : activeProducts[0];
+      : undefined;
     setItems(activeProducts.length > 0 ? [createRowForProduct(prefillProd)] : []);
   }, [isOpen, prefillProductId, activeLocations.length, activeProducts.length]);
 
@@ -164,17 +164,37 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleProductChange = (idx: number, productId: string) => {
+  const handleProductChange = (
+    idx: number,
+    productId: string,
+    matchedUnitId?: string
+  ) => {
+    if (!productId) {
+      setItems((prev) =>
+        prev.map((row, i) =>
+          i === idx
+            ? { ...row, product_id: "", product_unit_id: "", unit_id: "" }
+            : row
+        )
+      );
+      return;
+    }
     const prod = activeProducts.find((p) => p.product.id === productId);
-    const baseUnit = prod?.units.find((u) => u.is_base_unit) || prod?.units[0];
+    const matchedUnit = matchedUnitId
+      ? prod?.units.find((u) => u.id === matchedUnitId && u.is_active)
+      : undefined;
+    const chosenUnit =
+      matchedUnit ||
+      prod?.units.find((u) => u.is_base_unit) ||
+      prod?.units[0];
     setItems((prev) =>
       prev.map((row, i) =>
         i === idx
           ? {
               ...row,
               product_id: productId,
-              product_unit_id: baseUnit?.id || "",
-              unit_id: baseUnit?.from_unit_id || "",
+              product_unit_id: chosenUnit?.id || "",
+              unit_id: chosenUnit?.from_unit_id || "",
             }
           : row
       )
@@ -483,15 +503,6 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
               <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
                 Daftar Barang Diterima ({items.length})
               </h4>
-              <button
-                type="button"
-                onClick={handleAddItem}
-                disabled={activeProducts.length === 0}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Baris
-              </button>
             </div>
 
             {items.map((row, idx) => {
@@ -532,19 +543,13 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                       <label className="block text-[11px] text-slate-400 mb-1">
                         Produk
                       </label>
-                      <select
+                      <ProductSearchSelect
+                        products={activeProducts}
                         value={row.product_id}
-                        onChange={(e) =>
-                          handleProductChange(idx, e.target.value)
+                        onSelect={(pid, matchedUnitId) =>
+                          handleProductChange(idx, pid, matchedUnitId)
                         }
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
-                      >
-                        {activeProducts.map((p) => (
-                          <option key={p.product.id} value={p.product.id}>
-                            [{p.product.sku}] {p.product.name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div>
@@ -553,17 +558,22 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                       </label>
                       <select
                         value={row.product_unit_id}
+                        disabled={!prod}
                         onChange={(e) => handleUnitChange(idx, e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                       >
-                        {prod?.units
-                          .filter((u) => u.is_active)
-                          .map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.from_unit_symbol} (×{Number(u.factor_to_base)}{" "}
-                              {prod.base_unit_symbol})
-                            </option>
-                          ))}
+                        {!prod ? (
+                          <option value="">-- Pilih Produk --</option>
+                        ) : (
+                          prod.units
+                            .filter((u) => u.is_active)
+                            .map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.from_unit_symbol} (×{Number(u.factor_to_base)}{" "}
+                                {prod.base_unit_symbol})
+                              </option>
+                            ))
+                        )}
                       </select>
                     </div>
 
@@ -627,11 +637,11 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                           onClick={() =>
                             updateItem(idx, { batch_number: makeBatchSuffix() })
                           }
-                          title="Generate nomor batch otomatis"
+                          title="Buat nomor batch baru"
                           className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center gap-1 cursor-pointer"
                         >
-                          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                          Auto
+                          <RefreshCw className="w-3.5 h-3.5 text-slate-300" />
+                          Batch
                         </button>
                       </div>
                     </div>
@@ -665,6 +675,16 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                 </div>
               );
             })}
+
+            <button
+              type="button"
+              onClick={handleAddItem}
+              disabled={activeProducts.length === 0}
+              className="w-full py-2.5 rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/60 bg-slate-950/60 hover:bg-slate-800/60 disabled:opacity-40 text-indigo-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Baris
+            </button>
           </div>
 
           {/* Footer Summary */}
@@ -706,7 +726,7 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
               <button
                 type="submit"
                 disabled={submitting || activeProducts.length === 0}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition shadow-lg shadow-emerald-600/20 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 {submitting ? "Menyimpan..." : "Simpan Penerimaan"}

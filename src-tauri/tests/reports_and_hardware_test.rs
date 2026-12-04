@@ -1031,7 +1031,7 @@ async fn test_4_audit_trail_and_native_excel_export_all_7_reports() {
         &pool,
         LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         },
     )
     .await

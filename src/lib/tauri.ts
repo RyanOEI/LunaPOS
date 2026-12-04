@@ -11,8 +11,11 @@ import type {
   RoleWithPermissions,
   StoreSettings,
   StoreSettingsInput,
+  UpdateOwnProfileRequest,
+  UpdateOwnProfileResult,
   UserCreateInput,
   UserListItem,
+  UserProfile,
   UserResetPasswordInput,
   UserUpdateInput,
 } from "../types/auth";
@@ -100,6 +103,9 @@ export const api = {
     invoke<void>("auth_change_password", { req }),
   authGetSession: () => invoke<AuthSession | null>("auth_get_session"),
   authLogout: () => invoke<void>("auth_logout"),
+  authGetOwnProfile: () => invoke<UserProfile>("auth_get_own_profile"),
+  authUpdateOwnProfile: (req: UpdateOwnProfileRequest) =>
+    invoke<UpdateOwnProfileResult>("auth_update_own_profile", { req }),
 
   // RBAC & User Management
   permissionList: () => invoke<PermissionRecord[]>("permission_list"),

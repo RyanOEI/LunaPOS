@@ -187,7 +187,7 @@ async fn seed_system_data(pool: &PgPool) -> Result<(), AppError> {
         let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
         let password_hash = argon2
-            .hash_password(b"admin123", &salt)
+            .hash_password(b"admin", &salt)
             .map_err(|e| AppError::Crypto(format!("Failed to hash default password: {}", e)))?
             .to_string();
 
@@ -341,7 +341,7 @@ mod tests {
         // 7. Verify login with default admin credentials
         let login_req = LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         };
         let session = login(&pool, login_req).await.expect("Login should succeed");
         assert_eq!(session.username, "admin");
@@ -360,7 +360,7 @@ mod tests {
 
         // 9. Change password
         let change_req = ChangePasswordRequest {
-            current_password: "admin123".to_string(),
+            current_password: "admin".to_string(),
             new_password: "NewPassword2026!".to_string(),
         };
         change_password(&pool, session.user_id, change_req)
@@ -370,7 +370,7 @@ mod tests {
         // 10. Old password should now fail
         let fail_req = LoginRequest {
             username: "admin".to_string(),
-            password: "admin123".to_string(),
+            password: "admin".to_string(),
         };
         assert!(login(&pool, fail_req).await.is_err());
 
