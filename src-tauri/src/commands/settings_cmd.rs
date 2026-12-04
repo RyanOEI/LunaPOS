@@ -1,5 +1,3 @@
-use rust_decimal::Decimal;
-use rust_decimal_macros::dec;
 use sqlx::PgPool;
 use tauri::State;
 use uuid::Uuid;
@@ -48,13 +46,6 @@ pub async fn update_store_settings_service(
             "Store name must be 150 characters or fewer".to_string(),
         ));
     }
-
-    if data.tax_rate_percent < Decimal::ZERO || data.tax_rate_percent > dec!(100) {
-        return Err(AppError::Validation(
-            "Tax rate percent must be between 0 and 100".to_string(),
-        ));
-    }
-    let tax_rate_percent = data.tax_rate_percent.round_dp(2);
 
     let currency_code = data.currency_code.trim().to_uppercase();
     if currency_code.is_empty() || currency_code.chars().count() > 10 {
@@ -119,16 +110,15 @@ pub async fn update_store_settings_service(
         r#"
         UPDATE store_settings
         SET store_name = $1, store_address = $2, store_phone = $3,
-            tax_rate_percent = $4, currency_code = $5, receipt_header = $6,
-            receipt_footer = $7, default_printer_config = $8, updated_at = NOW()
-        WHERE id = $9
+            currency_code = $4, receipt_header = $5,
+            receipt_footer = $6, default_printer_config = $7, updated_at = NOW()
+        WHERE id = $8
         RETURNING *
         "#,
     )
     .bind(&store_name)
     .bind(&store_address)
     .bind(&store_phone)
-    .bind(tax_rate_percent)
     .bind(&currency_code)
     .bind(&receipt_header)
     .bind(&receipt_footer)

@@ -293,7 +293,6 @@ export const HardwareConfigForm: React.FC<{
         store_name: settings.store_name,
         store_address: settings.store_address ?? null,
         store_phone: settings.store_phone ?? null,
-        tax_rate_percent: settings.tax_rate_percent,
         currency_code: settings.currency_code,
         receipt_header: settings.receipt_header ?? null,
         receipt_footer: settings.receipt_footer ?? null,

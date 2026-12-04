@@ -61,7 +61,7 @@ def test_f50_04_check_constraints_active(test_db: DBClient):
     """)
     check_defs = [c["def"] for c in checks]
     # Check important business rule constraints
-    assert any("tax_rate_percent" in d for d in check_defs)
+    assert any("grand_total" in d for d in check_defs)
     assert any("remaining_qty_base" in d for d in check_defs)
 
 

@@ -9,7 +9,7 @@ Features covered:
 - Feature 43: Aging AR/AP Report
 - Feature 44: Audit Trail Report & JSON Diff
 - Feature 45: Native Excel Export
-- Feature 46: Store Profile & Tax Configuration
+- Feature 46: Store Profile & Receipt Configuration
 - Feature 47: POS Thermal Printer Driver
 - Feature 48: Cash Drawer RJ11 Kick
 - Feature 49: Hardware Simulation & Fallback Mode
@@ -670,7 +670,7 @@ def test_f45_05_excel_extract_all_rows():
 
 
 # ==============================================================================
-# FEATURE 46: STORE PROFILE & TAX CONFIGURATION
+# FEATURE 46: STORE PROFILE & RECEIPT CONFIGURATION
 # ==============================================================================
 
 def test_f46_01_update_store_profile_info(test_db: DBClient):
@@ -685,17 +685,19 @@ def test_f46_01_update_store_profile_info(test_db: DBClient):
     assert s["store_phone"] == "021-99887766"
 
 
-def test_f46_02_update_tax_rate_percentage(test_db: DBClient):
-    """F46: Update tax_rate_percent (e.g. 12.00%)."""
-    test_db.execute("UPDATE store_settings SET tax_rate_percent = 12.00")
-    s = test_db.fetch_one("SELECT tax_rate_percent FROM store_settings LIMIT 1")
-    assert Decimal(str(s["tax_rate_percent"])) == Decimal("12.00")
+def test_f46_02_store_settings_excludes_tax_rate_column(test_db: DBClient):
+    """F46: store_settings omits tax_rate_percent under tax-inclusive pricing."""
+    cols = test_db.fetch_all("""
+        SELECT column_name FROM information_schema.columns
+        WHERE table_name = 'store_settings'
+    """)
+    assert all(c["column_name"] != "tax_rate_percent" for c in cols)
 
 
-def test_f46_03_tax_rate_exceeding_100_rejected(test_db: DBClient):
-    """F46: CHECK constraint tax_rate_percent <= 100 rejects invalid rate."""
+def test_f46_03_empty_store_name_rejected(test_db: DBClient):
+    """F46: NOT NULL constraint on store_name rejects NULL store name."""
     with pytest.raises(psycopg2.IntegrityError):
-        test_db.execute("UPDATE store_settings SET tax_rate_percent = 100.01")
+        test_db.execute("UPDATE store_settings SET store_name = NULL")
 
 
 def test_f46_04_update_currency_code(test_db: DBClient):

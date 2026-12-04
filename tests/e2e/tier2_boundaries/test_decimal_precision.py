@@ -4,7 +4,7 @@ Coverage:
 - T2-BD-09: Recurring decimal division (e.g. 100,000 / 3 = 33333.3333), unit conversion allocation with zero cent drift.
 - T2-BD-10: Max NUMERIC(18,4) capacity limits (99,999,999,999,999.9999) stored and retrieved without overflow.
 - T2-BD-07: Discount boundary validation: discount > subtotal rejected, negative discount rejected by CHECK constraint.
-- T2-BD-08: Tax rate percentage boundaries: exactly 0.00% and 100.00% allowed; < 0% and > 100% rejected by CHECK constraint.
+- T2-BD-08: Grand total boundary: zero grand total allowed, negative grand total rejected by CHECK constraint.
 - 4-decimal precision invariance: 0.0001 step increments preserved across stock and cost tables.
 - Decimal floating point immunity: Verification that IEEE 754 drift (e.g., 0.1 + 0.2) does not pollute financial subtotals.
 """
@@ -101,8 +101,8 @@ def test_t2_bd_07_discount_greater_than_subtotal_rejected(test_db: DBClient):
     # Negative grand total: subtotal = 50,000, discount = 60,000 -> grand_total = -10,000
     with pytest.raises(psycopg2.IntegrityError):
         test_db.execute("""
-            INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
-            VALUES ('INV-T2-NEG-DISC', %s, 'Customer Test', 50000.00, 60000.00, 0, -10000.00, 0, 0, 'PAID', %s)
+            INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
+            VALUES ('INV-T2-NEG-DISC', %s, 'Customer Test', 50000.00, 60000.00, -10000.00, 0, 0, 'PAID', %s)
         """, (loc_id, cashier_id))
 
 
@@ -113,30 +113,28 @@ def test_t2_bd_07_negative_discount_amount_rejected(test_db: DBClient):
 
     with pytest.raises(psycopg2.IntegrityError):
         test_db.execute("""
-            INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
-            VALUES ('INV-T2-NEG-DISC2', %s, 'Customer Test', 50000.00, -500.00, 0, 50500.00, 50500.00, 0, 'PAID', %s)
+            INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
+            VALUES ('INV-T2-NEG-DISC2', %s, 'Customer Test', 50000.00, -500.00, 50500.00, 50500.00, 0, 'PAID', %s)
         """, (loc_id, cashier_id))
 
 
-def test_t2_bd_08_tax_rate_percent_boundary_check(test_db: DBClient):
-    """T2-BD-08: Tax rate bounds (0.00% and 100.00% allowed; -5% and 105% rejected)."""
-    # Valid lower boundary: 0.00%
-    test_db.execute("UPDATE store_settings SET tax_rate_percent = 0.00 WHERE id = '00000000-0000-0000-0000-000000000003'")
-    s0 = test_db.fetch_one("SELECT tax_rate_percent FROM store_settings WHERE id = '00000000-0000-0000-0000-000000000003'")
-    assert Decimal(str(s0["tax_rate_percent"])) == Decimal("0.00")
+def test_t2_bd_08_grand_total_zero_allowed_and_negative_rejected(test_db: DBClient):
+    """T2-BD-08: Zero grand total (100% discount) allowed; negative grand total rejected."""
+    loc_id = "00000000-0000-0000-0000-000000000004"
+    cashier_id = "00000000-0000-0000-0000-000000000002"
 
-    # Valid upper boundary: 100.00%
-    test_db.execute("UPDATE store_settings SET tax_rate_percent = 100.00 WHERE id = '00000000-0000-0000-0000-000000000003'")
-    s100 = test_db.fetch_one("SELECT tax_rate_percent FROM store_settings WHERE id = '00000000-0000-0000-0000-000000000003'")
-    assert Decimal(str(s100["tax_rate_percent"])) == Decimal("100.00")
+    test_db.execute("""
+        INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
+        VALUES ('INV-T2-ZERO-GRAND', %s, 'Customer Promo', 50000.00, 50000.00, 0.00, 0.00, 0, 'PAID', %s)
+    """, (loc_id, cashier_id))
+    row = test_db.fetch_one("SELECT grand_total FROM sales WHERE invoice_number = 'INV-T2-ZERO-GRAND'")
+    assert Decimal(str(row["grand_total"])) == Decimal("0.00")
 
-    # Invalid negative: -5.00% rejected
     with pytest.raises(psycopg2.IntegrityError):
-        test_db.execute("UPDATE store_settings SET tax_rate_percent = -5.00 WHERE id = '00000000-0000-0000-0000-000000000003'")
-
-    # Invalid above 100: 105.00% rejected
-    with pytest.raises(psycopg2.IntegrityError):
-        test_db.execute("UPDATE store_settings SET tax_rate_percent = 105.00 WHERE id = '00000000-0000-0000-0000-000000000003'")
+        test_db.execute("""
+            INSERT INTO sales (invoice_number, location_id, customer_name, subtotal, discount_amount, grand_total, paid_amount, change_amount, payment_status, cashier_id)
+            VALUES ('INV-T2-NEG-GRAND', %s, 'Customer Err', 50000.00, 0.00, -1.00, 0.00, 0, 'PAID', %s)
+        """, (loc_id, cashier_id))
 
 
 def test_t2_bd_four_decimal_precision_invariance(test_db: DBClient):

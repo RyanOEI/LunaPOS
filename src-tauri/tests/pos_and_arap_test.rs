@@ -251,8 +251,8 @@ async fn test_1_pos_barcode_scan_cash_checkout_and_fifo_depletion() {
     assert!(matches!(not_found, AppError::NotFound(_)));
 
     // Checkout: 1 Pack (48,000 - 2,000 disc = 46,000) + 2 Pcs (10,000) = 56,000
-    // Invoice discount = 6,000 -> Net = 50,000; Tax 11% = 5,500; Grand total = 55,500
-    // Cash tendered = 100,000 -> Change = 44,500
+    // Invoice discount = 6,000 -> Net / Grand total = 50,000 (tax-inclusive)
+    // Cash tendered = 100,000 -> Change = 50,000
     let res = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -293,15 +293,16 @@ async fn test_1_pos_barcode_scan_cash_checkout_and_fifo_depletion() {
 
     assert_eq!(res.subtotal, dec!(56000.00));
     assert_eq!(res.discount_amount, dec!(6000.00));
-    assert_eq!(res.tax_amount, dec!(5500.00));
-    assert_eq!(res.grand_total, dec!(55500.00));
+    assert_eq!(res.grand_total, dec!(50000.00));
     assert_eq!(res.paid_amount, dec!(100000.00));
-    assert_eq!(res.change_amount, dec!(44500.00));
+    assert_eq!(res.change_amount, dec!(50000.00));
     assert_eq!(res.payment_status, "PAID");
     assert!(res.ledger_id.is_none());
     assert!(res.receipt_printed);
     assert!(res.drawer_kicked);
     assert!(res.receipt_text.contains(&res.invoice_number));
+    assert!(res.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!res.receipt_text.contains("PPN"));
 
     // Verify FIFO depletion: 10 from B1 @ 3000 (0 left), 2 from B2 @ 4000 (18 left)
     let rem_b1: Decimal =
@@ -384,7 +385,7 @@ async fn test_2_pos_split_payment_overpayment_guard_and_unit_switching() {
     .unwrap();
 
     // 2 Dus (2 * 20 = 40 Pcs, 2 * 90,000 = 180,000) + 1 Pack (10 Pcs, 48,000)
-    // Subtotal = 228,000; 11% tax = 25,080; Grand total = 253,080
+    // Subtotal = Grand total = 228,000 (tax-inclusive)
     let items = vec![
         PosCheckoutItemInput {
             product_id: prod.product.id,
@@ -427,7 +428,7 @@ async fn test_2_pos_split_payment_overpayment_guard_and_unit_switching() {
     .unwrap_err();
     assert!(matches!(non_cash_err, AppError::Validation(_)));
 
-    // Split payment: QRIS 100k + DEBIT_CARD 100k + CASH 100k = 300k; change = 46,920 (covered by CASH 100k)
+    // Split payment: QRIS 100k + DEBIT_CARD 100k + CASH 100k = 300k; change = 72,000 (covered by CASH 100k)
     let split_res = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -461,9 +462,9 @@ async fn test_2_pos_split_payment_overpayment_guard_and_unit_switching() {
     .await
     .expect("Split payment checkout should succeed");
 
-    assert_eq!(split_res.grand_total, dec!(253080.00));
+    assert_eq!(split_res.grand_total, dec!(228000.00));
     assert_eq!(split_res.paid_amount, dec!(300000.00));
-    assert_eq!(split_res.change_amount, dec!(46920.00));
+    assert_eq!(split_res.change_amount, dec!(72000.00));
     assert_eq!(split_res.payment_status, "PAID");
     assert!(split_res.drawer_kicked);
 
@@ -569,7 +570,7 @@ async fn test_3_pos_piutang_unpaid_and_partial_creates_receivable() {
     .unwrap_err();
     assert!(matches!(missing_cust_err, AppError::Validation(_)));
 
-    // 1. UNPAID sale (1 Pack = 48,000 + 11% tax 5,280 = 53,280)
+    // 1. UNPAID sale (1 Pack = 48,000, tax-inclusive)
     let due_date = Utc::now().date_naive() + Duration::days(14);
     let unpaid_res = pos_service::checkout(
         &pool,
@@ -596,7 +597,7 @@ async fn test_3_pos_piutang_unpaid_and_partial_creates_receivable() {
     .expect("UNPAID sale should succeed");
 
     assert_eq!(unpaid_res.payment_status, "UNPAID");
-    assert_eq!(unpaid_res.grand_total, dec!(53280.00));
+    assert_eq!(unpaid_res.grand_total, dec!(48000.00));
     assert_eq!(unpaid_res.paid_amount, dec!(0.00));
     assert!(!unpaid_res.drawer_kicked);
     let unpaid_ledger_id = unpaid_res.ledger_id.expect("Receivable ledger must be created");
@@ -609,11 +610,11 @@ async fn test_3_pos_piutang_unpaid_and_partial_creates_receivable() {
     assert_eq!(unpaid_ledger.ledger.reference_id, Some(unpaid_res.sale_id));
     assert_eq!(unpaid_ledger.ledger.counterparty_name, "Warung Bu Siti");
     assert_eq!(unpaid_ledger.ledger.status, "OPEN");
-    assert_eq!(unpaid_ledger.ledger.total_amount, dec!(53280.00));
+    assert_eq!(unpaid_ledger.ledger.total_amount, dec!(48000.00));
     assert_eq!(unpaid_ledger.ledger.paid_amount, dec!(0.00));
-    assert_eq!(unpaid_ledger.ledger.remaining_amount, dec!(53280.00));
+    assert_eq!(unpaid_ledger.ledger.remaining_amount, dec!(48000.00));
 
-    // 2. PARTIAL sale (10 Pcs = 50,000 + 11% tax 5,500 = 55,500; DP = 20,000 CASH)
+    // 2. PARTIAL sale (10 Pcs = 50,000; DP = 20,000 CASH)
     let partial_res = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -652,9 +653,9 @@ async fn test_3_pos_piutang_unpaid_and_partial_creates_receivable() {
         .await
         .unwrap();
     assert_eq!(partial_ledger.ledger.status, "PARTIAL");
-    assert_eq!(partial_ledger.ledger.total_amount, dec!(55500.00));
+    assert_eq!(partial_ledger.ledger.total_amount, dec!(50000.00));
     assert_eq!(partial_ledger.ledger.paid_amount, dec!(20000.00));
-    assert_eq!(partial_ledger.ledger.remaining_amount, dec!(35500.00));
+    assert_eq!(partial_ledger.ledger.remaining_amount, dec!(30000.00));
 
     teardown_test_db(pool, profile, test_db_name).await;
 }
@@ -1424,8 +1425,8 @@ async fn test_9_commercial_half_up_rounding_and_non_cash_alignment() {
     .await
     .unwrap();
 
-    // Case 1: 49.50 net subtotal @ 11% tax -> 5.445 -> commercial half-up 5.45 -> grand_total 54.95
-    // Non-cash QRIS exact payment 54.95 must succeed (never rejected as overpayment)
+    // Case 1: 49.50 net subtotal (tax-inclusive) -> grand_total 49.50
+    // Non-cash QRIS exact payment 49.50 must succeed (never rejected as overpayment)
     let res1 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -1445,23 +1446,21 @@ async fn test_9_commercial_half_up_rounding_and_non_cash_alignment() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(54.95),
-                reference_number: Some("QR-5495".to_string()),
+                amount: dec!(49.50),
+                reference_number: Some("QR-4950".to_string()),
             }],
         },
         admin_id,
     )
     .await
-    .expect("Exact QRIS 54.95 checkout must succeed with MidpointAwayFromZero");
+    .expect("Exact QRIS 49.50 checkout must succeed with MidpointAwayFromZero");
 
     assert_eq!(res1.subtotal, dec!(49.50));
-    assert_eq!(res1.tax_amount, dec!(5.45));
-    assert_eq!(res1.grand_total, dec!(54.95));
+    assert_eq!(res1.grand_total, dec!(49.50));
     assert_eq!(res1.change_amount, dec!(0.00));
     assert_eq!(res1.payment_status, "PAID");
 
-    // Case 2: line_gross midpoint (0.5 * 2.01 = 1.005 -> 1.01) + tax midpoint
-    // 1.01 * 11% = 0.1111 -> 0.11 -> grand_total = 1.12
+    // Case 2: line_gross midpoint (0.5 * 2.01 = 1.005 -> commercial half-up 1.01)
     let res2 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -1481,22 +1480,21 @@ async fn test_9_commercial_half_up_rounding_and_non_cash_alignment() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "TRANSFER".to_string(),
-                amount: dec!(1.12),
-                reference_number: Some("TRF-112".to_string()),
+                amount: dec!(1.01),
+                reference_number: Some("TRF-101".to_string()),
             }],
         },
         admin_id,
     )
     .await
-    .expect("Exact TRANSFER 1.12 checkout must succeed");
+    .expect("Exact TRANSFER 1.01 checkout must succeed");
 
     assert_eq!(res2.subtotal, dec!(1.01));
-    assert_eq!(res2.tax_amount, dec!(0.11));
-    assert_eq!(res2.grand_total, dec!(1.12));
+    assert_eq!(res2.grand_total, dec!(1.01));
     assert_eq!(res2.payment_status, "PAID");
 
     // Case 3: 5-decimal midpoint quantity (1.00005 -> commercial half-up 1.0001 @ 10000)
-    // 1.0001 * 10000 = 10001 subtotal; 11% tax = 1100.11; grand_total = 11101.11
+    // 1.0001 * 10000 = 10001 subtotal/grand_total
     let res3 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -1516,18 +1514,17 @@ async fn test_9_commercial_half_up_rounding_and_non_cash_alignment() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(11101.11),
-                reference_number: Some("QR-11101".to_string()),
+                amount: dec!(10001.00),
+                reference_number: Some("QR-10001".to_string()),
             }],
         },
         admin_id,
     )
     .await
-    .expect("Exact QRIS 11101.11 checkout for 1.00005 midpoint qty must succeed");
+    .expect("Exact QRIS 10001.00 checkout for 1.00005 midpoint qty must succeed");
 
     assert_eq!(res3.subtotal, dec!(10001.00));
-    assert_eq!(res3.tax_amount, dec!(1100.11));
-    assert_eq!(res3.grand_total, dec!(11101.11));
+    assert_eq!(res3.grand_total, dec!(10001.00));
     assert_eq!(res3.change_amount, dec!(0.00));
     assert_eq!(res3.payment_status, "PAID");
 

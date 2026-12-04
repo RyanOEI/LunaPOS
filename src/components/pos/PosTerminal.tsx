@@ -390,10 +390,8 @@ export const PosTerminal: React.FC = () => {
     return Math.min(subtotal, val);
   }, [invoiceDiscountMode, invoiceDiscountRaw, subtotal]);
 
-  const taxRatePercent = Number(storeConfig?.tax_rate_percent ?? 11);
   const netSubtotal = Math.max(0, subMoney(subtotal, invoiceDiscountAmount));
-  const taxAmount = calcPercentAmount(netSubtotal, taxRatePercent);
-  const grandTotal = addMoney(netSubtotal, taxAmount);
+  const grandTotal = netSubtotal;
 
   const checkoutMutation = useMutation({
     mutationFn: (payload: {
@@ -753,8 +751,6 @@ export const PosTerminal: React.FC = () => {
                 </select>
               </span>
               <span>•</span>
-              <span>PPN: {taxRatePercent}%</span>
-              <span>•</span>
               <span
                 className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
                   scannerMode === "SERIAL"
@@ -1082,15 +1078,9 @@ export const PosTerminal: React.FC = () => {
                 </span>
               </div>
               <div className="flex justify-between text-slate-400">
-                <span>DPP / Net Subtotal</span>
+                <span>Subtotal Bersih</span>
                 <span className="font-mono text-slate-200">
                   {fmtMoney(netSubtotal)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-400">
-                <span>Pajak PPN ({taxRatePercent}%)</span>
-                <span className="font-mono text-slate-200">
-                  {fmtMoney(taxAmount)}
                 </span>
               </div>
               <div className="flex justify-between items-center pt-2 border-t border-slate-800">
@@ -1136,8 +1126,6 @@ export const PosTerminal: React.FC = () => {
         onClose={() => setPaymentModalOpen(false)}
         subtotal={subtotal}
         invoiceDiscount={invoiceDiscountAmount}
-        taxRatePercent={taxRatePercent}
-        taxAmount={taxAmount}
         grandTotal={grandTotal}
         initialCustomerName={customerName}
         initialCustomerPhone={customerPhone}

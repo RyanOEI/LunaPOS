@@ -49,7 +49,7 @@ export const SettingsLayout: React.FC<{
               Pengaturan Toko & Perangkat POS
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Konfigurasi identitas toko, PPN, template struk, thermal printer, cash drawer, dan scanner.
+              Konfigurasi identitas toko, template struk, thermal printer, cash drawer, dan scanner.
             </p>
           </div>
         </div>

@@ -331,7 +331,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
     .unwrap();
 
     // Sale 1 (CASH): 15 Pcs DRINK-01 @ 5000 = 75,000 - 5,000 item discount = 70,000 subtotal
-    // Invoice discount = 5,000 -> Net Sales = 65,000. Tax (11%) = 7,150. Grand Total = 72,150.
+    // Invoice discount = 5,000 -> Net Sales / Grand Total = 65,000 (tax-inclusive).
     // FIFO COGS: 10*2000 + 5*3000 = 35,000.
     pos_service::checkout(
         &pool,
@@ -352,7 +352,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(72150),
+                amount: dec!(65000),
                 reference_number: None,
             }],
         },
@@ -361,7 +361,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
     .await
     .unwrap();
 
-    // Sale 2 (Split QRIS + CASH): 10 Pcs SNACK-01 @ 4000 = 40,000. Tax (11%) = 4,400. Grand Total = 44,400.
+    // Sale 2 (Split QRIS + CASH): 10 Pcs SNACK-01 @ 4000 = 40,000 (tax-inclusive). Grand Total = 40,000.
     // FIFO COGS: 10*1500 = 15,000.
     pos_service::checkout(
         &pool,
@@ -388,7 +388,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
                 },
                 PosPaymentInput {
                     payment_method: "CASH".to_string(),
-                    amount: dec!(14400),
+                    amount: dec!(10000),
                     reference_number: None,
                 },
             ],
@@ -433,8 +433,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
     assert_eq!(sales_rep.total_gross_sales, dec!(110000.00));
     assert_eq!(sales_rep.total_discount, dec!(5000.00));
     assert_eq!(sales_rep.total_net_sales, dec!(105000.00));
-    assert_eq!(sales_rep.total_tax, dec!(11550.00));
-    assert_eq!(sales_rep.total_grand_sales, dec!(116550.00));
+    assert_eq!(sales_rep.total_grand_sales, dec!(105000.00));
     assert_eq!(sales_rep.by_product.len(), 2);
     assert_eq!(sales_rep.by_category.len(), 2);
     assert_eq!(sales_rep.by_cashier.len(), 1);
@@ -446,7 +445,7 @@ async fn test_1_sales_and_gross_profit_reports_fifo_and_void_exclusion() {
         .iter()
         .find(|p| p.payment_method == "CASH")
         .unwrap();
-    assert_eq!(cash_pm.total_amount, dec!(86550.00));
+    assert_eq!(cash_pm.total_amount, dec!(75000.00));
     let qris_pm = sales_rep
         .by_payment_method
         .iter()
@@ -1047,7 +1046,6 @@ async fn test_4_audit_trail_and_native_excel_export_all_7_reports() {
             store_name: "LunaMart Nusantara".to_string(),
             store_address: Some("Jl. Merdeka No. 10".to_string()),
             store_phone: Some("021-5551234".to_string()),
-            tax_rate_percent: dec!(11.00),
             currency_code: "IDR".to_string(),
             receipt_header: Some("Selamat Belanja".to_string()),
             receipt_footer: Some("Terima Kasih".to_string()),
@@ -1391,7 +1389,6 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
             store_name: "   ".to_string(),
             store_address: None,
             store_phone: None,
-            tax_rate_percent: dec!(11),
             currency_code: "IDR".to_string(),
             receipt_header: None,
             receipt_footer: None,
@@ -1401,7 +1398,7 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
     .await;
     assert!(matches!(err_empty_name, Err(AppError::Validation(_))));
 
-    let err_bad_tax_high = update_store_settings_service(
+    let err_bad_currency = update_store_settings_service(
         &pool,
         admin_id,
         "admin",
@@ -1409,33 +1406,14 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
             store_name: "Valid Store".to_string(),
             store_address: None,
             store_phone: None,
-            tax_rate_percent: dec!(101),
-            currency_code: "IDR".to_string(),
+            currency_code: "TOOLONGCURRENCY".to_string(),
             receipt_header: None,
             receipt_footer: None,
             default_printer_config: None,
         },
     )
     .await;
-    assert!(matches!(err_bad_tax_high, Err(AppError::Validation(_))));
-
-    let err_bad_tax_neg = update_store_settings_service(
-        &pool,
-        admin_id,
-        "admin",
-        StoreSettingsInput {
-            store_name: "Valid Store".to_string(),
-            store_address: None,
-            store_phone: None,
-            tax_rate_percent: dec!(-0.5),
-            currency_code: "IDR".to_string(),
-            receipt_header: None,
-            receipt_footer: None,
-            default_printer_config: None,
-        },
-    )
-    .await;
-    assert!(matches!(err_bad_tax_neg, Err(AppError::Validation(_))));
+    assert!(matches!(err_bad_currency, Err(AppError::Validation(_))));
 
     let updated = update_store_settings_service(
         &pool,
@@ -1445,7 +1423,6 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
             store_name: "Toko Maju Jaya".to_string(),
             store_address: Some("Jl. Sudirman 88".to_string()),
             store_phone: Some("08123456789".to_string()),
-            tax_rate_percent: dec!(12.50),
             currency_code: "idr".to_string(),
             receipt_header: Some("Header Baru".to_string()),
             receipt_footer: Some("Footer Baru".to_string()),
@@ -1456,7 +1433,6 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
     .unwrap();
 
     assert_eq!(updated.store_name, "Toko Maju Jaya");
-    assert_eq!(updated.tax_rate_percent, dec!(12.50));
     assert_eq!(updated.currency_code, "IDR");
 
     let audit = audit_trail_report(
@@ -1470,43 +1446,6 @@ async fn test_5_hardware_driver_fallback_lan_tcp_and_settings_validation() {
     .unwrap();
     assert_eq!(audit.total_count, 1);
     assert_eq!(audit.items[0].action, "UPDATE");
-
-    // Pre-rounding out-of-range tax_rate_percent must be rejected before .round_dp(2)
-    let err_tax_neg_eps = update_store_settings_service(
-        &pool,
-        admin_id,
-        "admin",
-        StoreSettingsInput {
-            store_name: "Valid Store".to_string(),
-            store_address: None,
-            store_phone: None,
-            tax_rate_percent: dec!(-0.004),
-            currency_code: "IDR".to_string(),
-            receipt_header: None,
-            receipt_footer: None,
-            default_printer_config: None,
-        },
-    )
-    .await;
-    assert!(matches!(err_tax_neg_eps, Err(AppError::Validation(_))));
-
-    let err_tax_high_eps = update_store_settings_service(
-        &pool,
-        admin_id,
-        "admin",
-        StoreSettingsInput {
-            store_name: "Valid Store".to_string(),
-            store_address: None,
-            store_phone: None,
-            tax_rate_percent: dec!(100.004),
-            currency_code: "IDR".to_string(),
-            receipt_header: None,
-            receipt_footer: None,
-            default_printer_config: None,
-        },
-    )
-    .await;
-    assert!(matches!(err_tax_high_eps, Err(AppError::Validation(_))));
 
     teardown_test_db(pool, profile, db_name).await;
 }
@@ -1944,7 +1883,7 @@ async fn test_8_sales_report_search_consistency_across_dimensions() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(11100),
+                amount: dec!(10000),
                 reference_number: None,
             }],
         },
@@ -1972,7 +1911,7 @@ async fn test_8_sales_report_search_consistency_across_dimensions() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(22200),
+                amount: dec!(20000),
                 reference_number: None,
             }],
         },
@@ -2018,7 +1957,6 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
     let admin_id = get_admin_user_id(&pool).await;
     let loc_id = get_default_location_id(&pool).await;
 
-    // Set 10.00% tax for clean exact math matching the multi-item scenario
     let cur_settings = sqlx::query_as::<_, lunapos_lib::models::auth::StoreSettings>(
         "SELECT * FROM store_settings LIMIT 1",
     )
@@ -2033,7 +1971,6 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
             store_name: cur_settings.store_name,
             store_address: cur_settings.store_address,
             store_phone: cur_settings.store_phone,
-            tax_rate_percent: dec!(10.00),
             currency_code: cur_settings.currency_code,
             receipt_header: cur_settings.receipt_header,
             receipt_footer: cur_settings.receipt_footer,
@@ -2173,7 +2110,7 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
 
     // Multi-item invoice:
     // Product A (10,000, COGS 4,000) + Product B (20,000, COGS 9,000)
-    // invoice_discount = 3,000 -> net = 27,000 -> tax 10% = 2,700 -> grand_total = 29,700
+    // invoice_discount = 3,000 -> net = grand_total = 27,000 (tax-inclusive)
     let multi_sale = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -2203,7 +2140,7 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
             ],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(29700),
+                amount: dec!(27000),
                 reference_number: None,
             }],
         },
@@ -2232,14 +2169,12 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
         assert_eq!(sr.total_gross_sales, dec!(10000.00));
         assert_eq!(sr.total_discount, dec!(1000.00));
         assert_eq!(sr.total_net_sales, dec!(9000.00));
-        assert_eq!(sr.total_tax, dec!(900.00));
-        assert_eq!(sr.total_grand_sales, dec!(9900.00));
+        assert_eq!(sr.total_grand_sales, dec!(9000.00));
         assert_eq!(sr.items.len(), 1);
         assert_eq!(sr.items[0].subtotal, dec!(10000.00));
         assert_eq!(sr.items[0].discount_amount, dec!(1000.00));
         assert_eq!(sr.items[0].net_sales, dec!(9000.00));
-        assert_eq!(sr.items[0].tax_amount, dec!(900.00));
-        assert_eq!(sr.items[0].grand_total, dec!(9900.00));
+        assert_eq!(sr.items[0].grand_total, dec!(9000.00));
         assert_eq!(sr.by_product.len(), 1);
         assert_eq!(sr.by_product[0].gross_sales, dec!(10000.00));
         assert_eq!(sr.by_product[0].net_sales, dec!(9000.00));
@@ -2247,17 +2182,16 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
         assert_eq!(sr.by_category[0].net_sales, dec!(9000.00));
         assert_eq!(sr.by_cashier.len(), 1);
         assert_eq!(sr.by_cashier[0].net_sales, dec!(9000.00));
-        assert_eq!(sr.by_cashier[0].grand_total, dec!(9900.00));
+        assert_eq!(sr.by_cashier[0].grand_total, dec!(9000.00));
         assert_eq!(sr.by_payment_method.len(), 1);
         assert_eq!(sr.by_payment_method[0].payment_method, "CASH");
-        assert_eq!(sr.by_payment_method[0].total_amount, dec!(9900.00));
+        assert_eq!(sr.by_payment_method[0].total_amount, dec!(9000.00));
 
         let gp = gross_profit_report(&pool, filter).await.unwrap();
         assert_eq!(gp.total_sales_count, 1);
         assert_eq!(gp.total_gross_sales, dec!(10000.00));
         assert_eq!(gp.total_discount, dec!(1000.00));
         assert_eq!(gp.total_net_sales, dec!(9000.00));
-        assert_eq!(gp.total_tax, dec!(900.00));
         assert_eq!(gp.total_cogs, dec!(4000.00));
         assert_eq!(gp.gross_profit, dec!(5000.00));
         assert_eq!(gp.gross_margin_percent, dec!(55.56));
@@ -2290,12 +2224,11 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
         assert_eq!(sr.total_gross_sales, dec!(30000.00));
         assert_eq!(sr.total_discount, dec!(3000.00));
         assert_eq!(sr.total_net_sales, dec!(27000.00));
-        assert_eq!(sr.total_tax, dec!(2700.00));
-        assert_eq!(sr.total_grand_sales, dec!(29700.00));
+        assert_eq!(sr.total_grand_sales, dec!(27000.00));
         assert_eq!(sr.by_product.len(), 2);
         assert_eq!(sr.by_category.len(), 2);
         assert_eq!(sr.by_cashier[0].net_sales, dec!(27000.00));
-        assert_eq!(sr.by_payment_method[0].total_amount, dec!(29700.00));
+        assert_eq!(sr.by_payment_method[0].total_amount, dec!(27000.00));
 
         let gp = gross_profit_report(&pool, whole_filter).await.unwrap();
         assert_eq!(gp.total_gross_sales, dec!(30000.00));
@@ -2309,8 +2242,8 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
 
     // 3. Fractional rounding + split-payment reconciliation:
     // Create a second invoice with 3 equal 10,000 items (subtotal 30,000),
-    // invoice_discount = 100 -> net = 29,900 -> tax 10% = 2,990 -> grand_total = 32,890
-    // Paid via QRIS 16,000 + CASH 16,890
+    // invoice_discount = 100 -> net = grand_total = 29,900 (tax-inclusive)
+    // Paid via QRIS 16,000 + CASH 13,900
     let frac_sale = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -2354,7 +2287,7 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
                 },
                 PosPaymentInput {
                     payment_method: "CASH".to_string(),
-                    amount: dec!(16890),
+                    amount: dec!(13900),
                     reference_number: None,
                 },
             ],
@@ -2376,14 +2309,12 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
     .unwrap();
     assert_eq!(whole_frac.total_discount, dec!(100.00));
     assert_eq!(whole_frac.total_net_sales, dec!(29900.00));
-    assert_eq!(whole_frac.total_tax, dec!(2990.00));
-    assert_eq!(whole_frac.total_grand_sales, dec!(32890.00));
+    assert_eq!(whole_frac.total_grand_sales, dec!(29900.00));
     let sum_prod_net: Decimal = whole_frac.by_product.iter().map(|r| r.net_sales).sum();
     assert_eq!(sum_prod_net, whole_frac.total_net_sales);
 
     let mut part_net = Decimal::ZERO;
     let mut part_disc = Decimal::ZERO;
-    let mut part_tax = Decimal::ZERO;
     let mut part_grand = Decimal::ZERO;
     let mut part_pm = Decimal::ZERO;
     for pid in [prod_a.product.id, prod_b.product.id, prod_c.product.id] {
@@ -2394,21 +2325,19 @@ async fn test_9_multi_item_invoice_filtered_sales_and_gross_profit_consistency()
         };
         let sr = sales_report(&pool, f).await.unwrap();
         assert_eq!(sr.total_gross_sales - sr.total_discount, sr.total_net_sales);
-        assert_eq!(sr.total_net_sales + sr.total_tax, sr.total_grand_sales);
+        assert_eq!(sr.total_net_sales, sr.total_grand_sales);
         let pm_sum: Decimal = sr.by_payment_method.iter().map(|r| r.total_amount).sum();
         assert_eq!(pm_sum, sr.total_grand_sales);
         assert_eq!(sr.by_cashier[0].grand_total, sr.total_grand_sales);
         part_net += sr.total_net_sales;
         part_disc += sr.total_discount;
-        part_tax += sr.total_tax;
         part_grand += sr.total_grand_sales;
         part_pm += pm_sum;
     }
     assert_eq!(part_disc, dec!(100.00));
     assert_eq!(part_net, dec!(29900.00));
-    assert_eq!(part_tax, dec!(2990.00));
-    assert_eq!(part_grand, dec!(32890.00));
-    assert_eq!(part_pm, dec!(32890.00));
+    assert_eq!(part_grand, dec!(29900.00));
+    assert_eq!(part_pm, dec!(29900.00));
 
     teardown_test_db(pool, profile, db_name).await;
 }

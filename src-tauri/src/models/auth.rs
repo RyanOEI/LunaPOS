@@ -1,5 +1,4 @@
 use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -87,7 +86,6 @@ pub struct StoreSettings {
     pub store_name: String,
     pub store_address: Option<String>,
     pub store_phone: Option<String>,
-    pub tax_rate_percent: Decimal,
     pub currency_code: String,
     pub receipt_header: Option<String>,
     pub receipt_footer: Option<String>,
@@ -100,7 +98,6 @@ pub struct StoreSettingsInput {
     pub store_name: String,
     pub store_address: Option<String>,
     pub store_phone: Option<String>,
-    pub tax_rate_percent: Decimal,
     pub currency_code: String,
     pub receipt_header: Option<String>,
     pub receipt_footer: Option<String>,

@@ -100,7 +100,7 @@ fn extract_zip_entry_names(bytes: &[u8]) -> Vec<String> {
 async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
     let (pool, profile, db_name) = setup_test_db().await;
 
-    // Step 1: Login via auth_service & configure 10% store tax
+    // Step 1: Login via auth_service & update store profile
     let session = auth_service::login(
         &pool,
         LoginRequest {
@@ -121,7 +121,6 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
             store_name: "LunaPOS Mart Tier 4".to_string(),
             store_address: Some("Jl. Merdeka No. 10".to_string()),
             store_phone: Some("021-5550199".to_string()),
-            tax_rate_percent: dec!(10),
             currency_code: "IDR".to_string(),
             receipt_header: Some("Selamat Datang".to_string()),
             receipt_footer: Some("Terima Kasih".to_string()),
@@ -277,8 +276,8 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
         .ledger_id
         .expect("PARTIAL receipt must create PAYABLE ledger");
 
-    // Step 4: Cash Sale #1 with non-zero change
-    // 2 Pcs Beras @ 65,000 = 130,000 + 10% tax (13,000) = 143,000; cash tendered 150,000 -> change 7,000
+    // Step 4: Cash Sale #1 with non-zero change (tax-inclusive pricing)
+    // 2 Pcs Beras @ 65,000 = 130,000; cash tendered 150,000 -> change 20,000
     let sale1 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -306,13 +305,13 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
     )
     .await
     .unwrap();
-    assert_eq!(sale1.grand_total, dec!(143000.00));
-    assert_eq!(sale1.change_amount, dec!(7000.00));
+    assert_eq!(sale1.grand_total, dec!(130000.00));
+    assert_eq!(sale1.change_amount, dec!(20000.00));
 
     // Step 5: Split Payment Sale #2 (multi-item) with CASH change + QRIS
     // Item 1: 1 Pcs Beras @ 65,000; Item 2: 3 Pcs Gula @ 17,500 = 52,500
-    // Subtotal = 117,500; Tax 10% = 11,750; Grand Total = 129,250
-    // Paid: QRIS 100,000 + CASH tendered 50,000 (total 150,000 -> change 20,750, net cash = 29,250)
+    // Subtotal / Grand Total = 117,500
+    // Paid: QRIS 100,000 + CASH tendered 50,000 (total 150,000 -> change 32,500, net cash = 17,500)
     let sale2 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -357,8 +356,8 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
     )
     .await
     .unwrap();
-    assert_eq!(sale2.grand_total, dec!(129250.00));
-    assert_eq!(sale2.change_amount, dec!(20750.00));
+    assert_eq!(sale2.grand_total, dec!(117500.00));
+    assert_eq!(sale2.change_amount, dec!(32500.00));
 
     // Verify receipt payments still preserve tendered CASH = 50,000 for receipt printing
     let sale2_detail = pos_service::get_sale_detail(&pool, sale2.sale_id).await.unwrap();
@@ -373,7 +372,7 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
     // Both Cash+Change and Split-Cash+Change must satisfy SUM(by_payment_method.total_amount) == total_grand_sales!
     let report_paid_only = sales_report(&pool, ReportFilter::default()).await.unwrap();
     assert_eq!(report_paid_only.total_sales_count, 2);
-    assert_eq!(report_paid_only.total_grand_sales, dec!(272250.00));
+    assert_eq!(report_paid_only.total_grand_sales, dec!(247500.00));
     let pm_sum_paid: Decimal = report_paid_only
         .by_payment_method
         .iter()
@@ -393,8 +392,8 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
         .iter()
         .find(|pm| pm.payment_method == "QRIS")
         .unwrap();
-    // Net cash = (150,000 - 7,000) + (50,000 - 20,750) = 143,000 + 29,250 = 172,250
-    assert_eq!(cash_pm.total_amount, dec!(172250.00));
+    // Net cash = (150,000 - 20,000) + (50,000 - 32,500) = 130,000 + 17,500 = 147,500
+    assert_eq!(cash_pm.total_amount, dec!(147500.00));
     assert_eq!(qris_pm.total_amount, dec!(100000.00));
 
     // Step 7: Verify single-product filter on split-cash sale reconciles Hamilton item allocations
@@ -415,7 +414,7 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
     assert_eq!(pm_sum_prod_b, report_prod_b.total_grand_sales);
 
     // Step 8: Piutang Sale #3 (PARTIAL payment -> creates RECEIVABLE ledger)
-    // 1 Box (= 5 Pcs) Beras @ 315,000 + 10% tax (31,500) = 346,500; paid 146,500 CASH -> AR = 200,000
+    // 1 Box (= 5 Pcs) Beras @ 315,000 = 315,000; paid 115,000 CASH -> AR = 200,000
     let sale3 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -435,7 +434,7 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(146500),
+                amount: dec!(115000),
                 reference_number: None,
             }],
         },
@@ -448,7 +447,7 @@ async fn test_tier4_daily_store_lifecycle_and_cash_change_reconciliation() {
         .ledger_id
         .expect("PARTIAL sale must create RECEIVABLE ledger");
 
-    // Step 9: Sale #4 (to be voided later): 2 Pcs Gula @ 17,500 = 35,000 + 10% = 38,500
+    // Step 9: Sale #4 (to be voided later): 2 Pcs Gula @ 17,500 = 35,000
     let sale4 = pos_service::checkout(
         &pool,
         PosCheckoutInput {

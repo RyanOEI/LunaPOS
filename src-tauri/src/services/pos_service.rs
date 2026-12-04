@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use rust_decimal::{Decimal, RoundingStrategy};
-use rust_decimal_macros::dec;
 use sqlx::{PgConnection, PgPool, QueryBuilder, Row};
 use uuid::Uuid;
 
@@ -563,11 +562,7 @@ pub async fn checkout(
     }
 
     let net_subtotal = round_money(sale_subtotal - invoice_discount);
-    let tax_amount = round_money(
-        checked_mul_dec(net_subtotal, settings.tax_rate_percent, "Tax amount")? / dec!(100),
-    );
-    validate_numeric_18_2(tax_amount, "Tax amount")?;
-    let grand_total = round_money(checked_add_dec(net_subtotal, tax_amount, "Grand total")?);
+    let grand_total = net_subtotal;
     validate_numeric_18_2(grand_total, "Grand total")?;
 
     let (payment_status, paid_amount, change_amount) = if total_paid >= grand_total {
@@ -617,11 +612,11 @@ pub async fn checkout(
         r#"
         INSERT INTO sales (
             invoice_number, location_id, customer_name, customer_phone,
-            subtotal, discount_amount, tax_amount, grand_total,
+            subtotal, discount_amount, grand_total,
             paid_amount, change_amount, payment_status, due_date,
             status, cashier_id, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', $13, $14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'COMPLETED', $12, $13)
         RETURNING id
         "#,
     )
@@ -631,7 +626,6 @@ pub async fn checkout(
     .bind(&customer_phone)
     .bind(sale_subtotal)
     .bind(invoice_discount)
-    .bind(tax_amount)
     .bind(grand_total)
     .bind(paid_amount)
     .bind(change_amount)
@@ -790,7 +784,6 @@ pub async fn checkout(
         "location_id": data.location_id,
         "subtotal": sale_subtotal,
         "discount_amount": invoice_discount,
-        "tax_amount": tax_amount,
         "grand_total": grand_total,
         "paid_amount": paid_amount,
         "change_amount": change_amount,
@@ -831,7 +824,6 @@ pub async fn checkout(
         invoice_number,
         subtotal: sale_subtotal,
         discount_amount: invoice_discount,
-        tax_amount,
         grand_total,
         paid_amount,
         change_amount,
@@ -1024,7 +1016,7 @@ pub async fn list_sales(pool: &PgPool, filter: PosSaleFilter) -> Result<Vec<Sale
         r#"
         SELECT s.id, s.invoice_number, s.location_id, sl.name AS location_name,
                s.customer_name, s.customer_phone, s.sale_date,
-               s.subtotal, s.discount_amount, s.tax_amount, s.grand_total,
+               s.subtotal, s.discount_amount, s.grand_total,
                s.paid_amount, s.change_amount, s.payment_status, s.due_date,
                s.status, u.username AS cashier_username,
                COALESCE((SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id), 0) AS item_count

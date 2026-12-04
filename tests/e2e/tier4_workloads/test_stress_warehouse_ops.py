@@ -139,11 +139,11 @@ def test_inflationary_multi_batch_fifo_rush(test_db: DBClient):
         test_db.execute("""
             INSERT INTO sales (
                 id, invoice_number, location_id, cashier_id,
-                subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+                subtotal, discount_amount, grand_total, paid_amount, change_amount,
                 payment_status, status
             ) VALUES (
                 %s, %s, %s, %s,
-                %s, 0, 0, %s, %s, 0,
+                %s, 0, %s, %s, 0,
                 'PAID', 'COMPLETED'
             )
         """, (sale_id, inv_num, pos_loc_id, cashier_id, subtotal, subtotal, subtotal))

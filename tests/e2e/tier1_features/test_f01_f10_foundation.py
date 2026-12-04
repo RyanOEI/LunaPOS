@@ -170,19 +170,16 @@ def test_f01_05_acid_credit_receipt_supplier_check(test_db: DBClient):
 # FEATURE 2: EXACT DECIMAL ARITHMETIC
 # ==============================================================================
 
-def test_f02_01_decimal_subtotal_and_tax_precision(test_db: DBClient):
-    """F2: Verifies exact decimal calculation with zero floating-point drift."""
+def test_f02_01_decimal_subtotal_precision(test_db: DBClient):
+    """F2: Verifies exact decimal calculation with zero floating-point drift (tax-inclusive)."""
     price = Decimal("19999.99")
     qty = Decimal("3")
-    tax_rate = Decimal("11.00")
 
     subtotal = price * qty  # 59999.97
-    tax_amount = (subtotal * tax_rate / Decimal("100")).quantize(Decimal("0.01"))  # 6599.9967 -> 6600.00
-    grand_total = subtotal + tax_amount  # 66599.97
+    grand_total = subtotal
 
     assert str(subtotal) == "59999.97"
-    assert str(tax_amount) == "6600.00"
-    assert str(grand_total) == "66599.97"
+    assert str(grand_total) == "59999.97"
 
 
 def test_f02_02_decimal_chained_factor_precision(test_db: DBClient):
@@ -227,18 +224,15 @@ def test_f02_04_database_numeric_columns_definition(test_db: DBClient):
 
 
 def test_f02_05_decimal_discount_and_rounding(test_db: DBClient):
-    """F2: Verifies invoice and item discount decimal arithmetic using banker's rounding."""
+    """F2: Verifies invoice and item discount decimal arithmetic (tax-inclusive)."""
     gross = Decimal("150000.00")
     item_disc = Decimal("15000.50")
     inv_disc = Decimal("10000.00")
-    tax_rate = Decimal("11.00")
 
     net_after_item = gross - item_disc  # 134999.50
-    net_after_inv = net_after_item - inv_disc  # 124999.50
-    tax = (net_after_inv * tax_rate / Decimal("100")).quantize(Decimal("0.01"))  # 13749.945 -> 13749.94 (HALF_EVEN)
-    grand = net_after_inv + tax
+    grand = net_after_item - inv_disc  # 124999.50
 
-    assert grand == Decimal("138749.44")
+    assert grand == Decimal("124999.50")
 
 
 # ==============================================================================
@@ -465,9 +459,9 @@ def test_f06_04_default_location_and_settings_seeded(test_db: DBClient):
     assert loc is not None
     assert loc["is_default_pos"] is True
 
-    settings = test_db.fetch_one("SELECT store_name, tax_rate_percent FROM store_settings LIMIT 1")
+    settings = test_db.fetch_one("SELECT store_name, currency_code FROM store_settings LIMIT 1")
     assert settings is not None
-    assert Decimal(str(settings["tax_rate_percent"])) == Decimal("11.00")
+    assert settings["currency_code"] == "IDR"
 
 
 def test_f06_05_seeding_is_idempotent(test_db: DBClient):

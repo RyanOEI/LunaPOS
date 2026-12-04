@@ -20,7 +20,6 @@ export interface Sale {
   sale_date: string;
   subtotal: number;
   discount_amount: number;
-  tax_amount: number;
   grand_total: number;
   paid_amount: number;
   change_amount: number;
@@ -102,7 +101,6 @@ export interface PosCheckoutResult {
   invoice_number: string;
   subtotal: number;
   discount_amount: number;
-  tax_amount: number;
   grand_total: number;
   paid_amount: number;
   change_amount: number;
@@ -138,7 +136,6 @@ export interface SaleSummary {
   sale_date: string;
   subtotal: number;
   discount_amount: number;
-  tax_amount: number;
   grand_total: number;
   paid_amount: number;
   change_amount: number;

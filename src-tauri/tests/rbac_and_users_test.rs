@@ -800,7 +800,7 @@ async fn test_serial_scanner_fallback_utf8_receipt_and_product_report_filter() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(11100),
+                amount: dec!(10000),
                 reference_number: None,
             }],
         },
@@ -829,7 +829,7 @@ async fn test_serial_scanner_fallback_utf8_receipt_and_product_report_filter() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(22200),
+                amount: dec!(20000),
                 reference_number: None,
             }],
         },

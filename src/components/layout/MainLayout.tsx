@@ -112,8 +112,7 @@ export const MainLayout: React.FC = () => {
                       {storeSettings?.store_address || "Jl. Jenderal Sudirman No. 123, Jakarta"}
                     </div>
                     <div className="text-xs text-slate-500 mt-0.5">
-                      PPN: {storeSettings?.tax_rate_percent || 11}% • Mata Uang:{" "}
-                      {storeSettings?.currency_code || "IDR"}
+                      Mata Uang: {storeSettings?.currency_code || "IDR"} • Harga sudah termasuk pajak
                     </div>
                   </div>
                 </div>
@@ -286,7 +285,7 @@ export const MainLayout: React.FC = () => {
                         Pengaturan Toko
                       </div>
                       <div className="text-xs text-slate-400">
-                        Profil toko, PPN & konfigurasi hardware
+                        Profil toko &amp; konfigurasi hardware
                       </div>
                     </button>
                   )}

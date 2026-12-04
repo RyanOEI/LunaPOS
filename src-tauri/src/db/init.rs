@@ -1,5 +1,4 @@
 use chrono::Utc;
-use rust_decimal_macros::dec;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, PgPool};
 use argon2::{
@@ -136,7 +135,7 @@ async fn seed_system_data(pool: &PgPool) -> Result<(), AppError> {
         ("reports.view", "REPORTS", "View business reports"),
         ("reports.export", "REPORTS", "Export reports to Excel"),
         ("audit.view", "AUDIT", "View audit trail logs"),
-        ("settings.manage", "SETTINGS", "Manage store profile and tax"),
+        ("settings.manage", "SETTINGS", "Manage store profile and settings"),
         ("hardware.manage", "HARDWARE", "Configure POS printer and drawer"),
     ];
 
@@ -213,16 +212,15 @@ async fn seed_system_data(pool: &PgPool) -> Result<(), AppError> {
         sqlx::query(
             r#"
             INSERT INTO store_settings (
-                store_name, store_address, store_phone, tax_rate_percent,
+                store_name, store_address, store_phone,
                 currency_code, receipt_header, receipt_footer
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            VALUES ($1, $2, $3, $4, $5, $6)
             "#,
         )
         .bind("LunaPOS Store")
         .bind("Jl. Jenderal Sudirman No. 123, Jakarta")
         .bind("0812-3456-7890")
-        .bind(dec!(11.00))
         .bind("IDR")
         .bind("LunaPOS Retail Store\nJl. Jenderal Sudirman No. 123, Jakarta\nTelp: 0812-3456-7890")
         .bind("Terima Kasih Atas Kunjungan Anda\nBarang yang sudah dibeli tidak dapat ditukar")

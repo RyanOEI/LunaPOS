@@ -61,7 +61,6 @@ export interface SalesReportItem {
   customer_name?: string | null;
   subtotal: DecimalValue;
   discount_amount: DecimalValue;
-  tax_amount: DecimalValue;
   net_sales: DecimalValue;
   grand_total: DecimalValue;
   payment_status: string;
@@ -109,7 +108,6 @@ export interface SalesReportData {
   total_sales_count: number;
   total_gross_sales: DecimalValue;
   total_discount: DecimalValue;
-  total_tax: DecimalValue;
   total_net_sales: DecimalValue;
   total_grand_sales: DecimalValue;
   items: SalesReportItem[];
@@ -161,7 +159,6 @@ export interface GrossProfitReportData {
   total_gross_sales: DecimalValue;
   total_discount: DecimalValue;
   total_net_sales: DecimalValue;
-  total_tax: DecimalValue;
   total_cogs: DecimalValue;
   gross_profit: DecimalValue;
   gross_margin_percent: DecimalValue;

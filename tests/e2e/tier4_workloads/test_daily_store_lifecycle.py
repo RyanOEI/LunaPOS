@@ -5,7 +5,7 @@ Simulates a complete 14-step realistic retail operations day (Master_Prompt.md &
 - 08:30 Morning Opening Stock Receipts (Cash receipt + Credit receipt generating AP ledger)
 - 09:00 Warehouse Inter-Location Transfer to POS counter (cost preservation, stock card update)
 - 10:00 Morning Retail Sales Transactions (Cash + QRIS checkout, oldest batch depleted, drawer kicked)
-- 12:00 Lunchtime Rush (Multi-item, chained Dus/Pack/Pcs conversion, tax calculations exact, split payment)
+- 12:00 Lunchtime Rush (Multi-item, chained Dus/Pack/Pcs conversion, tax-inclusive pricing, split payment)
 - 14:00 Wholesale Customer Credit Sale (Piutang / UNPAID, auto-creates RECEIVABLE ledger)
 - 15:00 Physical Damage Stock Adjustment OUT (FIFO depletion, low-stock alert triggered)
 - 16:00 Customer Installment Payment on Morning Piutang (AR ledger updated to PARTIAL)
@@ -174,10 +174,10 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
         VALUES (%s, 'cashier_budi', 'LOGIN', 'auth_session', '08:05:00')
     """, (cashier_id,))
 
-    # Verify store settings (Tax = 11%, Store Name = Luna Mart)
-    settings = test_db.fetch_one("SELECT store_name, tax_rate_percent FROM store_settings LIMIT 1")
+    # Verify store settings (Store Name = Luna Mart, Currency = IDR)
+    settings = test_db.fetch_one("SELECT store_name, currency_code FROM store_settings LIMIT 1")
     assert settings["store_name"] == "Luna Mart"
-    assert Decimal(str(settings["tax_rate_percent"])) == Decimal("11.00")
+    assert settings["currency_code"] == "IDR"
 
     # --------------------------------------------------------------------------
     # Step 2: 08:30 Morning Opening Stock Receipts (Cash + Credit purchases)
@@ -356,11 +356,11 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     test_db.execute("""
         INSERT INTO sales (
             id, invoice_number, location_id, cashier_id,
-            subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+            subtotal, discount_amount, grand_total, paid_amount, change_amount,
             payment_status, status
         ) VALUES (
             %s, 'INV-1000-01', %s, %s,
-            17500.00, 0, 0, 17500.00, 20000.00, 2500.00,
+            17500.00, 0, 17500.00, 20000.00, 2500.00,
             'PAID', 'COMPLETED'
         )
     """, (s1_id, pos_loc_id, cashier_id))
@@ -398,11 +398,11 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     test_db.execute("""
         INSERT INTO sales (
             id, invoice_number, location_id, cashier_id,
-            subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+            subtotal, discount_amount, grand_total, paid_amount, change_amount,
             payment_status, status
         ) VALUES (
             %s, 'INV-1000-02', %s, %s,
-            18000.00, 0, 0, 18000.00, 18000.00, 0,
+            18000.00, 0, 18000.00, 18000.00, 0,
             'PAID', 'COMPLETED'
         )
     """, (s2_id, pos_loc_id, cashier_id))
@@ -435,14 +435,13 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     """, (env["p_oil_id"], b_oil_pos_id, pos_loc_id, env["u_btl_id"], s2_id, cashier_id))
 
     # --------------------------------------------------------------------------
-    # Step 5: 12:00 Lunchtime Rush (Multi-item, chained Dus/Pack/Pcs conversion, tax exact, split payment)
+    # Step 5: 12:00 Lunchtime Rush (Multi-item, chained Dus/Pack/Pcs conversion, tax-inclusive, split payment)
     # --------------------------------------------------------------------------
     # Sale 3:
     # Item 1: 2 Botol Minyak @ 18,000 = 36,000. COGS = 30,000.
     # Item 2: 1 Dus Indomie (40 Pcs) @ 135,000. COGS = 120,000.
-    # Subtotal = 171,000. Invoice Discount = 10,000. Net Subtotal = 161,000.
-    # Tax 11% = 17,710. Grand total = 178,710.
-    # Split payment: DEBIT_CARD 100,000 + CASH 78,710.
+    # Subtotal = 171,000. Invoice Discount = 10,000. Grand Total = 161,000 (tax-inclusive).
+    # Split payment: DEBIT_CARD 100,000 + CASH 61,000.
     s3_id = str(uuid.uuid4())
     s3_item1_id = str(uuid.uuid4())
     s3_item2_id = str(uuid.uuid4())
@@ -450,11 +449,11 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     test_db.execute("""
         INSERT INTO sales (
             id, invoice_number, location_id, cashier_id,
-            subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+            subtotal, discount_amount, grand_total, paid_amount, change_amount,
             payment_status, status
         ) VALUES (
             %s, 'INV-1200-03', %s, %s,
-            171000.00, 10000.00, 17710.00, 178710.00, 178710.00, 0,
+            171000.00, 10000.00, 161000.00, 161000.00, 0,
             'PAID', 'COMPLETED'
         )
     """, (s3_id, pos_loc_id, cashier_id))
@@ -486,7 +485,7 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
         INSERT INTO sale_payments (sale_id, payment_method, amount, reference_number)
         VALUES 
             (%s, 'DEBIT_CARD', 100000.00, 'DEBIT-BCA-987'),
-            (%s, 'CASH', 78710.00, NULL)
+            (%s, 'CASH', 61000.00, NULL)
     """, (s3_id, s3_id))
 
     test_db.execute("""
@@ -510,11 +509,11 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     test_db.execute("""
         INSERT INTO sales (
             id, invoice_number, location_id, cashier_id, customer_name, customer_phone,
-            subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+            subtotal, discount_amount, grand_total, paid_amount, change_amount,
             payment_status, due_date, status
         ) VALUES (
             %s, 'INV-1400-04', %s, %s, 'Warung Barokah', '081987654321',
-            270000.00, 10000.00, 0, 260000.00, 0, 0,
+            270000.00, 10000.00, 260000.00, 0, 0,
             'UNPAID', %s, 'COMPLETED'
         )
     """, (s4_id, pos_loc_id, cashier_id, due_date_ar))
@@ -678,33 +677,31 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     # Step 11: 20:00 Store Closing Reconciliation
     # --------------------------------------------------------------------------
     # 1. Sales Summary Reconciliation:
-    # Non-voided sales: Sale 2 (18,000), Sale 3 (178,710), Sale 4 (260,000). Total = 456,710.00.
+    # Non-voided sales: Sale 2 (18,000), Sale 3 (161,000), Sale 4 (260,000). Total = 439,000.00.
     sales_reconcile = test_db.fetch_one("""
         SELECT COUNT(*) AS total_sales_count,
                COALESCE(SUM(grand_total), 0) AS total_revenue,
-               COALESCE(SUM(discount_amount), 0) AS total_discounts,
-               COALESCE(SUM(tax_amount), 0) AS total_taxes
+               COALESCE(SUM(discount_amount), 0) AS total_discounts
         FROM sales
         WHERE status = 'COMPLETED'
     """)
     assert sales_reconcile["total_sales_count"] == 3
-    assert Decimal(str(sales_reconcile["total_revenue"])) == Decimal("456710.00")
+    assert Decimal(str(sales_reconcile["total_revenue"])) == Decimal("439000.00")
     assert Decimal(str(sales_reconcile["total_discounts"])) == Decimal("20000.00")  # 10k from S3 + 10k from S4
-    assert Decimal(str(sales_reconcile["total_taxes"])) == Decimal("17710.00")
 
     # 2. Cash Drawer Count Reconciliation:
     # Net cash in drawer:
     # S1 Cash was 17,500 in, but VOIDED -> refunded 17,500 = net 0.
-    # S3 Cash portion: 78,710.00
+    # S3 Cash portion: 61,000.00
     # AR Installment payment Cash: 100,000.00
-    # Total Cash Drawer = 178,710.00.
+    # Total Cash Drawer = 161,000.00.
     cash_drawer_sales = test_db.fetch_one("""
         SELECT COALESCE(SUM(sp.amount), 0) AS cash_from_sales
         FROM sale_payments sp
         JOIN sales s ON s.id = sp.sale_id
         WHERE sp.payment_method = 'CASH' AND s.status = 'COMPLETED'
     """)
-    assert Decimal(str(cash_drawer_sales["cash_from_sales"])) == Decimal("78710.00")
+    assert Decimal(str(cash_drawer_sales["cash_from_sales"])) == Decimal("61000.00")
 
     cash_drawer_ar = test_db.fetch_one("""
         SELECT COALESCE(SUM(amount), 0) AS cash_from_ar
@@ -714,14 +711,14 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     assert Decimal(str(cash_drawer_ar["cash_from_ar"])) == Decimal("100000.00")
 
     expected_cash_drawer = Decimal(str(cash_drawer_sales["cash_from_sales"])) + Decimal(str(cash_drawer_ar["cash_from_ar"]))
-    assert expected_cash_drawer == Decimal("178710.00")
+    assert expected_cash_drawer == Decimal("161000.00")
 
     # 3. Gross Profit Report vs FIFO COGS:
     # S2 COGS: 15,000
     # S3 COGS: 30,000 + 120,000 = 150,000
     # S4 COGS: 240,000
     # Total COGS = 405,000.00.
-    # Net Sales = Total Revenue (456,710) - Tax (17,710) = 439,000.00.
+    # Net Sales = Total Revenue = 439,000.00 (tax-inclusive).
     # Gross Profit = 439,000 - 405,000 = 34,000.00.
     # Margin % = (34,000 / 439,000) * 100 = 7.7449%.
     cogs_summary = test_db.fetch_one("""
@@ -732,7 +729,7 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     """)
     assert Decimal(str(cogs_summary["total_cogs"])) == Decimal("405000.00")
 
-    net_sales = Decimal(str(sales_reconcile["total_revenue"])) - Decimal(str(sales_reconcile["total_taxes"]))
+    net_sales = Decimal(str(sales_reconcile["total_revenue"]))
     gross_profit = net_sales - Decimal(str(cogs_summary["total_cogs"]))
     assert gross_profit == Decimal("34000.00")
 
@@ -760,21 +757,21 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
     wb_sales = openpyxl.Workbook()
     ws_sales = wb_sales.active
     ws_sales.title = "Sales Summary"
-    ws_sales.append(["Invoice No", "Cashier", "Payment Method", "Subtotal", "Discount", "Tax", "Grand Total"])
+    ws_sales.append(["Invoice No", "Cashier", "Payment Method", "Subtotal", "Discount", "Grand Total"])
     for cell in ws_sales[1]:
         cell.font = openpyxl.styles.Font(bold=True)
 
     sales_rows = test_db.fetch_all("""
-        SELECT invoice_number, payment_status, subtotal, discount_amount, tax_amount, grand_total
+        SELECT invoice_number, payment_status, subtotal, discount_amount, grand_total
         FROM sales WHERE status = 'COMPLETED' ORDER BY invoice_number
     """)
     for r in sales_rows:
         ws_sales.append([
             r["invoice_number"], "cashier_budi", r["payment_status"],
-            float(r["subtotal"]), float(r["discount_amount"]), float(r["tax_amount"]), float(r["grand_total"])
+            float(r["subtotal"]), float(r["discount_amount"]), float(r["grand_total"])
         ])
     ws_sales.append(["TOTAL", "", "", float(net_sales + Decimal(str(sales_reconcile["total_discounts"]))),
-                     float(sales_reconcile["total_discounts"]), float(sales_reconcile["total_taxes"]),
+                     float(sales_reconcile["total_discounts"]),
                      float(sales_reconcile["total_revenue"])])
 
     bio_sales = io.BytesIO()
@@ -783,7 +780,7 @@ def test_full_store_day_lifecycle_14_steps(test_db: DBClient):
 
     assert ExcelVerifier.is_valid_zip_pk(sales_xlsx_bytes) is True
     assert ExcelVerifier.verify_header_row_bold(sales_xlsx_bytes, "Sales Summary", 1) is True
-    assert ExcelVerifier.get_cell_value(sales_xlsx_bytes, "Sales Summary", "G5") == float(sales_reconcile["total_revenue"])
+    assert ExcelVerifier.get_cell_value(sales_xlsx_bytes, "Sales Summary", "F5") == float(sales_reconcile["total_revenue"])
 
     # Build Gross Profit Excel
     wb_gp = openpyxl.Workbook()

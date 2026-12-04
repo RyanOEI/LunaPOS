@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS store_settings (
     store_name             VARCHAR(150) NOT NULL,
     store_address          TEXT,
     store_phone            VARCHAR(50),
-    tax_rate_percent       NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (tax_rate_percent >= 0 AND tax_rate_percent <= 100),
     currency_code          VARCHAR(10) NOT NULL DEFAULT 'IDR',
     receipt_header         TEXT,
     receipt_footer         TEXT,
@@ -321,7 +320,6 @@ CREATE TABLE IF NOT EXISTS sales (
     sale_date       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     subtotal        NUMERIC(18, 2) NOT NULL CHECK (subtotal >= 0),
     discount_amount NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
-    tax_amount      NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
     grand_total     NUMERIC(18, 2) NOT NULL CHECK (grand_total >= 0),
     paid_amount     NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
     change_amount   NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (change_amount >= 0),
@@ -404,6 +402,9 @@ CREATE TABLE IF NOT EXISTS debt_receivable_payments (
     created_by       UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE store_settings DROP COLUMN IF EXISTS tax_rate_percent;
+ALTER TABLE sales DROP COLUMN IF EXISTS tax_amount;
 """
 
 DDL_INDEXES = """
@@ -555,7 +556,7 @@ ALL_PERMISSIONS = [
     ("reports.view", "REPORTS", "View business reports"),
     ("reports.export", "REPORTS", "Export reports to Excel"),
     ("audit.view", "AUDIT", "View audit trail logs"),
-    ("settings.manage", "SETTINGS", "Manage store profile and tax"),
+    ("settings.manage", "SETTINGS", "Manage store profile and settings"),
     ("hardware.manage", "HARDWARE", "Configure POS printer and drawer"),
 ]
 
@@ -624,8 +625,8 @@ def apply_seeds(conn, default_admin_password="admin123"):
 
         # 4. Store Settings
         cur.execute("""
-            INSERT INTO store_settings (id, store_name, store_address, store_phone, tax_rate_percent, currency_code, receipt_header, receipt_footer)
-            VALUES ('00000000-0000-0000-0000-000000000003', 'Luna Mart', 'Jl. Utama No. 1, Jakarta', '021-5551234', 11.00, 'IDR',
+            INSERT INTO store_settings (id, store_name, store_address, store_phone, currency_code, receipt_header, receipt_footer)
+            VALUES ('00000000-0000-0000-0000-000000000003', 'Luna Mart', 'Jl. Utama No. 1, Jakarta', '021-5551234', 'IDR',
                     '*** LUNA MART ***', 'Terima Kasih atas Kunjungan Anda')
             ON CONFLICT (id) DO NOTHING;
         """)
@@ -688,13 +689,12 @@ def truncate_transactional_tables(conn):
             SET password_hash = %s, must_change_password = TRUE, is_active = TRUE, full_name = 'Administrator', phone = '08123456789'
             WHERE username = 'admin';
 
-            INSERT INTO store_settings (id, store_name, store_address, store_phone, tax_rate_percent, currency_code, receipt_header, receipt_footer, default_printer_config)
-            VALUES ('00000000-0000-0000-0000-000000000003', 'Luna Mart', 'Jl. Utama No. 1, Jakarta', '021-5551234', 11.00, 'IDR', '*** LUNA MART ***', 'Terima Kasih atas Kunjungan Anda', '{}'::jsonb)
+            INSERT INTO store_settings (id, store_name, store_address, store_phone, currency_code, receipt_header, receipt_footer, default_printer_config)
+            VALUES ('00000000-0000-0000-0000-000000000003', 'Luna Mart', 'Jl. Utama No. 1, Jakarta', '021-5551234', 'IDR', '*** LUNA MART ***', 'Terima Kasih atas Kunjungan Anda', '{}'::jsonb)
             ON CONFLICT (id) DO UPDATE SET
                 store_name = 'Luna Mart',
                 store_address = 'Jl. Utama No. 1, Jakarta',
                 store_phone = '021-5551234',
-                tax_rate_percent = 11.00,
                 currency_code = 'IDR',
                 receipt_header = '*** LUNA MART ***',
                 receipt_footer = 'Terima Kasih atas Kunjungan Anda',

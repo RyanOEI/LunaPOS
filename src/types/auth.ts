@@ -43,7 +43,6 @@ export interface StoreSettings {
   store_name: string;
   store_address?: string | null;
   store_phone?: string | null;
-  tax_rate_percent: number | string;
   currency_code: string;
   receipt_header?: string | null;
   receipt_footer?: string | null;
@@ -55,7 +54,6 @@ export interface StoreSettingsInput {
   store_name: string;
   store_address?: string | null;
   store_phone?: string | null;
-  tax_rate_percent: number | string;
   currency_code: string;
   receipt_header?: string | null;
   receipt_footer?: string | null;

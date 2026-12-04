@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS store_settings (
     store_name             VARCHAR(150) NOT NULL,
     store_address          TEXT,
     store_phone            VARCHAR(50),
-    tax_rate_percent       NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (tax_rate_percent >= 0 AND tax_rate_percent <= 100),
     currency_code          VARCHAR(10) NOT NULL DEFAULT 'IDR',
     receipt_header         TEXT,
     receipt_footer         TEXT,
@@ -360,7 +359,6 @@ CREATE TABLE IF NOT EXISTS sales (
     sale_date       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     subtotal        NUMERIC(18, 2) NOT NULL CHECK (subtotal >= 0),
     discount_amount NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
-    tax_amount      NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
     grand_total     NUMERIC(18, 2) NOT NULL CHECK (grand_total >= 0),
     paid_amount     NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
     change_amount   NUMERIC(18, 2) NOT NULL DEFAULT 0 CHECK (change_amount >= 0),
@@ -456,3 +454,7 @@ CREATE TABLE IF NOT EXISTS debt_receivable_payments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ar_ap_payments_ledger ON debt_receivable_payments (ledger_id, payment_date DESC);
+
+-- Idempotent cleanup for pre-existing databases (tax-inclusive pricing model)
+ALTER TABLE store_settings DROP COLUMN IF EXISTS tax_rate_percent;
+ALTER TABLE sales DROP COLUMN IF EXISTS tax_amount;

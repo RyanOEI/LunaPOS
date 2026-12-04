@@ -2,7 +2,7 @@
 
 Coverage:
 - T3-XF-07: Split Payment Processing (F29) + Drawer Kick (F31) + Change Calculation.
-- T3-XF-08: Chained UoM (F15) + Cart Unit Switching (F27) + Multi-Level Discounts & Tax (F28).
+- T3-XF-08: Chained UoM (F15) + Cart Unit Switching (F27) + Multi-Level Discounts (F28, tax-inclusive).
 - T3-XF-09: Gross Profit & Loss Report (F39) vs Sales Report Reconciliation (F38).
 - T3-XF-10: Inventory Valuation (F40) + Native Excel Export Verification (F45).
 """
@@ -61,8 +61,8 @@ def test_t3_xf_07_split_payment_drawer_kick_and_change_calculation(test_db: DBCl
     assert Decimal(str(sale["change_amount"])) == expected_change
 
 
-def test_t3_xf_08_chained_uom_cart_switching_discounts_and_tax(test_db: DBClient):
-    """T3-XF-08: Chained UoM (1 Pack = 10 Pcs) with cart item switching, item discount, invoice discount, and tax."""
+def test_t3_xf_08_chained_uom_cart_switching_and_discounts(test_db: DBClient):
+    """T3-XF-08: Chained UoM (1 Pack = 10 Pcs) with cart item switching, item discount, and invoice discount (tax-inclusive)."""
     loc_id = "00000000-0000-0000-0000-000000000004"
     cashier_id = "00000000-0000-0000-0000-000000000002"
 
@@ -100,9 +100,7 @@ def test_t3_xf_08_chained_uom_cart_switching_discounts_and_tax(test_db: DBClient
     # Cashier puts 2 Packs into cart:
     # 2 Packs * 95,000 = 190,000
     # Item discount = 5,000 -> Line subtotal = 185,000
-    # Invoice discount = 10,000 -> Tax base = 175,000
-    # Tax 11% = 19,250
-    # Grand Total = 194,250
+    # Invoice discount = 10,000 -> Grand Total = 175,000 (tax-inclusive)
     # Total base units depleted = 2 * 10 = 20 Pcs
     qty_packs = Decimal("2.0000")
     factor_pack = Decimal("10.0000")
@@ -111,17 +109,14 @@ def test_t3_xf_08_chained_uom_cart_switching_discounts_and_tax(test_db: DBClient
     item_discount = Decimal("5000.00")
     line_subtotal = (qty_packs * pack_price) - item_discount  # 185,000.00
     invoice_discount = Decimal("10000.00")
-    tax_rate = Decimal("0.11")
-    tax_base = line_subtotal - invoice_discount  # 175,000.00
-    tax_amount = (tax_base * tax_rate).quantize(Decimal("0.01"))  # 19,250.00
-    grand_total = tax_base + tax_amount  # 194,250.00
+    grand_total = line_subtotal - invoice_discount  # 175,000.00
 
     sale_id = str(uuid.uuid4())
     sitem_id = str(uuid.uuid4())
     test_db.execute("""
-        INSERT INTO sales (id, invoice_number, location_id, customer_name, subtotal, discount_amount, tax_amount, grand_total, paid_amount, payment_status, cashier_id)
-        VALUES (%s, 'INV-DISC-TAX-08', %s, 'Customer Multi-Discount', %s, %s, %s, %s, %s, 'PAID', %s)
-    """, (sale_id, loc_id, line_subtotal, invoice_discount, tax_amount, grand_total, grand_total, cashier_id))
+        INSERT INTO sales (id, invoice_number, location_id, customer_name, subtotal, discount_amount, grand_total, paid_amount, payment_status, cashier_id)
+        VALUES (%s, 'INV-DISC-08', %s, 'Customer Multi-Discount', %s, %s, %s, %s, 'PAID', %s)
+    """, (sale_id, loc_id, line_subtotal, invoice_discount, grand_total, grand_total, cashier_id))
 
     test_db.execute("""
         INSERT INTO sale_items (id, sale_id, product_id, product_unit_id, unit_id, qty_input, factor_to_base, qty_base, unit_price, discount_amount, subtotal, total_cogs_fifo)
@@ -132,10 +127,9 @@ def test_t3_xf_08_chained_uom_cart_switching_discounts_and_tax(test_db: DBClient
     test_db.execute("UPDATE inventory_batches SET remaining_qty_base = remaining_qty_base - %s WHERE id = %s", (base_qty_needed, b_id))
 
     # Assert database state
-    sale = test_db.fetch_one("SELECT subtotal, discount_amount, tax_amount, grand_total FROM sales WHERE id = %s", (sale_id,))
+    sale = test_db.fetch_one("SELECT subtotal, discount_amount, grand_total FROM sales WHERE id = %s", (sale_id,))
     assert Decimal(str(sale["subtotal"])) == line_subtotal
     assert Decimal(str(sale["discount_amount"])) == invoice_discount
-    assert Decimal(str(sale["tax_amount"])) == tax_amount
     assert Decimal(str(sale["grand_total"])) == grand_total
 
     b_after = test_db.fetch_one("SELECT remaining_qty_base FROM inventory_batches WHERE id = %s", (b_id,))

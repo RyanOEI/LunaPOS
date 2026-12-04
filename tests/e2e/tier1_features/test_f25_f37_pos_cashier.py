@@ -4,7 +4,7 @@ Features covered:
 - Feature 25: Shift-free Cashier Terminal
 - Feature 26: Barcode Scanning (USB HID / Serial)
 - Feature 27: Cart Item Unit Switching & Auto-Pricing
-- Feature 28: Discounts & Tax Computation
+- Feature 28: Discounts & Tax-Inclusive Computation
 - Feature 29: Checkout & Multi-Payment Processing
 - Feature 30: Automatic Receivable on Piutang Sale
 - Feature 31: Hardware Receipt Printing & Drawer Kick
@@ -83,11 +83,11 @@ def test_f25_01_shift_free_immediate_sale_creation(test_db: DBClient):
     test_db.execute("""
         INSERT INTO sales (
             id, invoice_number, location_id, cashier_id,
-            subtotal, discount_amount, tax_amount, grand_total, paid_amount, change_amount,
+            subtotal, discount_amount, grand_total, paid_amount, change_amount,
             payment_status, status
         ) VALUES (
             %s, 'INV-25-01', %s, %s,
-            5000.00, 0, 0, 5000.00, 5000.00, 0,
+            5000.00, 0, 5000.00, 5000.00, 0,
             'PAID', 'COMPLETED'
         )
     """, (sale_id, catalog["location_id"], cashier_id))
@@ -261,45 +261,44 @@ def test_f27_05_cart_items_foreign_key_protection(test_db: DBClient):
 
 
 # ==============================================================================
-# FEATURE 28: DISCOUNTS & TAX COMPUTATION
+# FEATURE 28: DISCOUNTS & TAX-INCLUSIVE COMPUTATION
 # ==============================================================================
 
-def test_f28_01_item_and_invoice_discount_tax_chain():
-    """F28: Item discount -> Invoice discount -> Tax 11% calculation."""
+def test_f28_01_item_and_invoice_discount_chain():
+    """F28: Item discount -> Invoice discount -> Grand total (tax-inclusive)."""
     # Line 1: 2 Pack @ 48,000 = 96,000, item discount 6,000 = 90,000
     # Line 2: 2 Pcs @ 5,000 = 10,000, item discount 0 = 10,000
     # Gross subtotal = 100,000
-    # Invoice discount = 10,000 -> Net subtotal = 90,000
-    # Tax 11% = 90,000 * 0.11 = 9,900
-    # Grand Total = 99,900
+    # Invoice discount = 10,000 -> Grand Total = 90,000
     line1 = (Decimal("2") * Decimal("48000.00")) - Decimal("6000.00")
     line2 = (Decimal("2") * Decimal("5000.00"))
     subtotal = line1 + line2  # 100000.00
     inv_disc = Decimal("10000.00")
-    net = subtotal - inv_disc  # 90000.00
-    tax = (net * Decimal("11.00") / Decimal("100")).quantize(Decimal("0.01"))  # 9900.00
-    grand = net + tax  # 99900.00
+    grand = subtotal - inv_disc  # 90000.00
 
     assert line1 == Decimal("90000.00")
     assert subtotal == Decimal("100000.00")
-    assert tax == Decimal("9900.00")
-    assert grand == Decimal("99900.00")
+    assert grand == Decimal("90000.00")
 
 
-def test_f28_02_zero_tax_rate_computation():
-    """F28: Store setting with 0% tax produces zero tax."""
-    subtotal = Decimal("50000.00")
-    tax_rate = Decimal("0.00")
-    tax = (subtotal * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
-    assert tax == Decimal("0.00")
+def test_f28_02_store_settings_has_no_tax_column(test_db: DBClient):
+    """F28: Store settings omits tax_rate_percent because all prices are tax-inclusive."""
+    cols = test_db.fetch_all("""
+        SELECT column_name FROM information_schema.columns
+        WHERE table_name = 'store_settings'
+    """)
+    col_names = {c["column_name"] for c in cols}
+    assert "tax_rate_percent" not in col_names
 
 
-def test_f28_03_tax_rate_bounds_check(test_db: DBClient):
-    """F28: Store settings tax_rate_percent must be between 0 and 100."""
-    with pytest.raises(psycopg2.IntegrityError):
-        test_db.execute("UPDATE store_settings SET tax_rate_percent = 105.00")
-    with pytest.raises(psycopg2.IntegrityError):
-        test_db.execute("UPDATE store_settings SET tax_rate_percent = -2.00")
+def test_f28_03_sales_has_no_tax_column(test_db: DBClient):
+    """F28: Sales table omits tax_amount because all prices are tax-inclusive."""
+    cols = test_db.fetch_all("""
+        SELECT column_name FROM information_schema.columns
+        WHERE table_name = 'sales'
+    """)
+    col_names = {c["column_name"] for c in cols}
+    assert "tax_amount" not in col_names
 
 
 def test_f28_04_grand_total_negative_rejected(test_db: DBClient):
@@ -314,13 +313,11 @@ def test_f28_04_grand_total_negative_rejected(test_db: DBClient):
 
 
 def test_f28_05_rounding_consistency_large_invoice():
-    """F28: Grand total calculation on complex penny decimals."""
+    """F28: Grand total calculation on complex penny decimals (tax-inclusive)."""
     subtotal = Decimal("123456.78")
-    tax_rate = Decimal("11.00")
-    tax = (subtotal * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
-    grand = subtotal + tax
-    assert tax == Decimal("13580.25")
-    assert grand == Decimal("137037.03")
+    inv_disc = Decimal("1000.25")
+    grand = subtotal - inv_disc
+    assert grand == Decimal("122456.53")
 
 
 # ==============================================================================

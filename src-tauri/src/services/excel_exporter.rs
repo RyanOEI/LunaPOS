@@ -270,7 +270,7 @@ pub async fn export_report_excel(
             {
                 let ws = workbook.add_worksheet();
                 ws.set_name("Sales Summary").map_err(map_xlsx)?;
-                write_banner(ws, &styles, store_name, "Laporan Penjualan (Sales Report)", 11)?;
+                write_banner(ws, &styles, store_name, "Laporan Penjualan (Sales Report)", 10)?;
 
                 if let Some(ref pm) = active_pm_filter {
                     let note = format!(
@@ -290,10 +290,8 @@ pub async fn export_report_excel(
                 ws.write_number_with_format(3, 5, dec_f64(data.total_discount), &styles.kpi_money).map_err(map_xlsx)?;
                 ws.write_string_with_format(3, 6, "Penjualan Bersih", &styles.kpi_label).map_err(map_xlsx)?;
                 ws.write_number_with_format(3, 7, dec_f64(data.total_net_sales), &styles.kpi_money).map_err(map_xlsx)?;
-                ws.write_string_with_format(3, 8, "Total Pajak", &styles.kpi_label).map_err(map_xlsx)?;
-                ws.write_number_with_format(3, 9, dec_f64(data.total_tax), &styles.kpi_money).map_err(map_xlsx)?;
-                ws.write_string_with_format(3, 10, "Grand Total", &styles.kpi_label).map_err(map_xlsx)?;
-                ws.write_number_with_format(3, 11, dec_f64(data.total_grand_sales), &styles.kpi_money).map_err(map_xlsx)?;
+                ws.write_string_with_format(3, 8, "Grand Total", &styles.kpi_label).map_err(map_xlsx)?;
+                ws.write_number_with_format(3, 9, dec_f64(data.total_grand_sales), &styles.kpi_money).map_err(map_xlsx)?;
 
                 let header_row = 5u32;
                 write_headers(
@@ -309,7 +307,6 @@ pub async fn export_report_excel(
                         "Subtotal",
                         "Diskon",
                         "Penjualan Bersih",
-                        "Pajak",
                         "Grand Total",
                         "Status Bayar",
                         "Metode",
@@ -327,10 +324,9 @@ pub async fn export_report_excel(
                     ws.write_number_with_format(row, 5, dec_f64(item.subtotal), &styles.money).map_err(map_xlsx)?;
                     ws.write_number_with_format(row, 6, dec_f64(item.discount_amount), &styles.money).map_err(map_xlsx)?;
                     ws.write_number_with_format(row, 7, dec_f64(item.net_sales), &styles.money).map_err(map_xlsx)?;
-                    ws.write_number_with_format(row, 8, dec_f64(item.tax_amount), &styles.money).map_err(map_xlsx)?;
-                    ws.write_number_with_format(row, 9, dec_f64(item.grand_total), &styles.money).map_err(map_xlsx)?;
-                    ws.write_string_with_format(row, 10, &item.payment_status, &styles.text).map_err(map_xlsx)?;
-                    ws.write_string_with_format(row, 11, &item.payment_methods.join(", "), &styles.text).map_err(map_xlsx)?;
+                    ws.write_number_with_format(row, 8, dec_f64(item.grand_total), &styles.money).map_err(map_xlsx)?;
+                    ws.write_string_with_format(row, 9, &item.payment_status, &styles.text).map_err(map_xlsx)?;
+                    ws.write_string_with_format(row, 10, &item.payment_methods.join(", "), &styles.text).map_err(map_xlsx)?;
                     row += 1;
                 }
 
@@ -340,11 +336,11 @@ pub async fn export_report_excel(
                     for c in 1..=4 {
                         ws.write_string_with_format(row, c, "", &styles.total_label).map_err(map_xlsx)?;
                     }
-                    for c in 5..=9 {
+                    for c in 5..=8 {
                         write_sum_formula(ws, row, c, first_data, last_data, &styles.total_money)?;
                     }
+                    ws.write_string_with_format(row, 9, "", &styles.total_label).map_err(map_xlsx)?;
                     ws.write_string_with_format(row, 10, "", &styles.total_label).map_err(map_xlsx)?;
-                    ws.write_string_with_format(row, 11, "", &styles.total_label).map_err(map_xlsx)?;
                 }
                 ws.autofit();
             }

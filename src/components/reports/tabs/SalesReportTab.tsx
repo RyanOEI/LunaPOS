@@ -49,9 +49,8 @@ export const SalesReportTab: React.FC<SalesReportTabProps> = ({
       tone: "slate" as const,
     },
     {
-      label: "Diskon & Pajak",
+      label: "Total Diskon",
       value: formatCurrencyIdr(data?.total_discount, currencyCode),
-      sublabel: `Pajak: ${formatCurrencyIdr(data?.total_tax, currencyCode)}`,
       icon: Percent,
       tone: "amber" as const,
     },

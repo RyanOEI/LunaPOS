@@ -300,10 +300,6 @@ export const SalesHistoryModal: React.FC<SalesHistoryModalProps> = ({
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between text-slate-400">
-                    <span>PPN</span>
-                    <span>{fmtMoney(Number(saleDetail.sale.tax_amount))}</span>
-                  </div>
                   <div className="flex justify-between font-bold text-white text-sm pt-1 border-t border-slate-800">
                     <span>Grand Total</span>
                     <span>{fmtMoney(Number(saleDetail.sale.grand_total))}</span>

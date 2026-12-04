@@ -256,7 +256,7 @@ async fn test_tier3_chained_uom_receipt_fifo_pos_gross_profit_stock_card_excel()
     // 3. POS checkout across multiple units & spanning both FIFO batches:
     //    Line 1: 1 Dus (120 Pcs) @ 200,000 => depletes 120 from Batch 1 (COGS = 120,000)
     //    Line 2: 15 Pack (150 Pcs) @ 18,000 = 270,000 => depletes 120 from Batch 1 (120,000) + 30 from Batch 2 (45,000) = 165,000
-    //    Total subtotal = 470,000; 11% tax = 51,700; grand_total = 521,700; total COGS = 285,000; gross_profit = 185,000
+    //    Total subtotal / grand_total = 470,000 (tax-inclusive); total COGS = 285,000; gross_profit = 185,000
     let checkout_res = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -296,16 +296,14 @@ async fn test_tier3_chained_uom_receipt_fifo_pos_gross_profit_stock_card_excel()
     .unwrap();
 
     assert_eq!(checkout_res.subtotal, dec!(470000));
-    assert_eq!(checkout_res.tax_amount, dec!(51700));
-    assert_eq!(checkout_res.grand_total, dec!(521700));
-    assert_eq!(checkout_res.change_amount, dec!(28300));
+    assert_eq!(checkout_res.grand_total, dec!(470000));
+    assert_eq!(checkout_res.change_amount, dec!(80000));
     assert_eq!(checkout_res.payment_status, "PAID");
 
     // 4. Gross Profit report reconciliation
     let gp = gross_profit_report(&pool, ReportFilter::default()).await.unwrap();
     assert_eq!(gp.total_sales_count, 1);
     assert_eq!(gp.total_net_sales, dec!(470000));
-    assert_eq!(gp.total_tax, dec!(51700));
     assert_eq!(gp.total_cogs, dec!(285000));
     assert_eq!(gp.gross_profit, dec!(185000));
 
@@ -543,7 +541,7 @@ async fn test_tier3_inter_location_transfer_fifo_and_valuation() {
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(777000),
+                amount: dec!(700000),
                 reference_number: Some("QRIS-001".to_string()),
             }],
         },
@@ -677,7 +675,7 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
     .await
     .unwrap();
 
-    // Part A: PARTIAL sale (initial POS cash tender 50,000 of 111,000) -> void_sale succeeds when 0 AR installments exist
+    // Part A: PARTIAL sale (initial POS cash tender 50,000 of 100,000) -> void_sale succeeds when 0 AR installments exist
     let partial_sale = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -707,13 +705,13 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
     .unwrap();
 
     assert_eq!(partial_sale.payment_status, "PARTIAL");
-    assert_eq!(partial_sale.grand_total, dec!(111000));
+    assert_eq!(partial_sale.grand_total, dec!(100000));
     let partial_ledger_id = partial_sale.ledger_id.expect("PARTIAL sale must create AR ledger");
 
     let aging_before_void = aging_ar_ap_report(&pool, AgingFilter::default()).await.unwrap();
     assert_eq!(aging_before_void.ledgers.len(), 1);
     assert_eq!(aging_before_void.ledgers[0].id, partial_ledger_id);
-    assert_eq!(aging_before_void.ledgers[0].remaining_amount, dec!(61000));
+    assert_eq!(aging_before_void.ledgers[0].remaining_amount, dec!(50000));
 
     let void_res = pos_service::void_sale(
         &pool,
@@ -796,11 +794,11 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
     .await
     .unwrap();
     assert_eq!(pay1.new_status, "PARTIAL");
-    assert_eq!(pay1.remaining_amount, dec!(71000));
+    assert_eq!(pay1.remaining_amount, dec!(60000));
 
     let aging_mid = aging_ar_ap_report(&pool, AgingFilter::default()).await.unwrap();
     assert_eq!(aging_mid.ledgers.len(), 1);
-    assert_eq!(aging_mid.ledgers[0].remaining_amount, dec!(71000));
+    assert_eq!(aging_mid.ledgers[0].remaining_amount, dec!(60000));
     assert_eq!(aging_mid.payment_history.len(), 1);
     assert_eq!(aging_mid.payment_history[0].amount, dec!(40000));
 
@@ -819,7 +817,7 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
         &pool,
         ArApPaymentInput {
             ledger_id: unpaid_ledger_id,
-            amount: dec!(71000),
+            amount: dec!(60000),
             payment_method: "CASH".to_string(),
             reference_number: None,
             notes: Some("Pelunasan".to_string()),
@@ -851,7 +849,7 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
 }
 
 #[tokio::test]
-async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit() {
+async fn test_tier3_store_settings_checkout_reports_reconciliation_excel_and_audit() {
     let (pool, profile, db_name) = setup_test_db().await;
     let admin_id = get_admin_user_id(&pool).await;
     let pos_loc_id = get_default_location_id(&pool).await;
@@ -861,18 +859,17 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(current_settings.tax_rate_percent, dec!(11.00));
+    assert_eq!(current_settings.store_name, "LunaPOS Store");
 
-    // 1. Update tax rate 11% -> 12%
+    // 1. Update store profile
     let updated_settings = update_store_settings_service(
         &pool,
         admin_id,
         "admin",
         StoreSettingsInput {
-            store_name: current_settings.store_name.clone(),
+            store_name: "LunaPOS Mart Nusantara".to_string(),
             store_address: current_settings.store_address.clone(),
             store_phone: current_settings.store_phone.clone(),
-            tax_rate_percent: dec!(12.00),
             currency_code: current_settings.currency_code.clone(),
             receipt_header: current_settings.receipt_header.clone(),
             receipt_footer: current_settings.receipt_footer.clone(),
@@ -881,7 +878,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     )
     .await
     .unwrap();
-    assert_eq!(updated_settings.tax_rate_percent, dec!(12.00));
+    assert_eq!(updated_settings.store_name, "LunaPOS Mart Nusantara");
 
     // 2. Seed product + receipt
     let cat = category_create(
@@ -897,7 +894,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     let u_pcs = unit_create(
         &pool,
         UnitInput {
-            name: "Pcs Tax T3".to_string(),
+            name: "Pcs T3".to_string(),
             symbol: "Pcs".to_string(),
             measurement_type: "COUNT".to_string(),
             is_active: Some(true),
@@ -908,7 +905,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     let prod = product_create(
         &pool,
         ProductCreateInput {
-            sku: "T3-TAX-001".to_string(),
+            sku: "T3-SNACK-001".to_string(),
             name: "Keripik Singkong".to_string(),
             description: None,
             category_id: cat.id,
@@ -948,7 +945,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
                 unit_id: u_pcs.id,
                 qty_input: dec!(20),
                 unit_cost_input: dec!(5000),
-                batch_number: "TAX-BATCH-01".to_string(),
+                batch_number: "SNACK-BATCH-01".to_string(),
                 expiry_date: None,
             }],
         },
@@ -957,8 +954,8 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     .await
     .unwrap();
 
-    // 3. Two checkouts at 12% tax (CASH + QRIS with invoice discount)
-    //    Sale 1 (CASH): subtotal 50,000, tax 12% = 6,000, grand = 56,000
+    // 3. Two checkouts (tax-inclusive prices; CASH + QRIS with invoice discount)
+    //    Sale 1 (CASH): subtotal 50,000, grand = 50,000
     let s1 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -978,7 +975,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "CASH".to_string(),
-                amount: dec!(56000),
+                amount: dec!(50000),
                 reference_number: None,
             }],
         },
@@ -986,10 +983,11 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     )
     .await
     .unwrap();
-    assert_eq!(s1.tax_amount, dec!(6000));
-    assert_eq!(s1.grand_total, dec!(56000));
+    assert_eq!(s1.grand_total, dec!(50000));
+    assert!(s1.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!s1.receipt_text.contains("PPN"));
 
-    //    Sale 2 (QRIS): subtotal 50,000, discount 10,000, net = 40,000, tax 12% = 4,800, grand = 44,800
+    //    Sale 2 (QRIS): subtotal 50,000, discount 10,000, net/grand = 40,000
     let s2 = pos_service::checkout(
         &pool,
         PosCheckoutInput {
@@ -1009,16 +1007,15 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
             }],
             payments: vec![PosPaymentInput {
                 payment_method: "QRIS".to_string(),
-                amount: dec!(44800),
-                reference_number: Some("QRIS-TAX-01".to_string()),
+                amount: dec!(40000),
+                reference_number: Some("QRIS-T3-01".to_string()),
             }],
         },
         admin_id,
     )
     .await
     .unwrap();
-    assert_eq!(s2.tax_amount, dec!(4800));
-    assert_eq!(s2.grand_total, dec!(44800));
+    assert_eq!(s2.grand_total, dec!(40000));
 
     // 4. Sales vs Gross Profit reconciliation (and verify Gross Profit ignores payment_method)
     let sales_rep = sales_report(
@@ -1044,12 +1041,7 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     assert_eq!(gp_rep.total_sales_count, 2);
     assert_eq!(sales_rep.total_net_sales, dec!(90000));
     assert_eq!(gp_rep.total_net_sales, sales_rep.total_net_sales);
-    assert_eq!(sales_rep.total_tax, dec!(10800));
-    assert_eq!(gp_rep.total_tax, sales_rep.total_tax);
-    assert_eq!(
-        sales_rep.total_grand_sales,
-        sales_rep.total_net_sales + sales_rep.total_tax
-    );
+    assert_eq!(sales_rep.total_grand_sales, sales_rep.total_net_sales);
     assert_eq!(gp_rep.total_cogs, dec!(50000)); // 10 Pcs * 5,000
     assert_eq!(gp_rep.gross_profit, dec!(40000)); // 90,000 - 50,000
 
@@ -1079,8 +1071,8 @@ async fn test_tier3_tax_change_checkout_reports_reconciliation_excel_and_audit()
     let latest = &audit.items[0];
     let old_vals = latest.old_values.as_ref().expect("old_values present");
     let new_vals = latest.new_values.as_ref().expect("new_values present");
-    assert_eq!(old_vals["tax_rate_percent"].as_str(), Some("11.00"));
-    assert_eq!(new_vals["tax_rate_percent"].as_str(), Some("12.00"));
+    assert_eq!(old_vals["store_name"].as_str(), Some("LunaPOS Store"));
+    assert_eq!(new_vals["store_name"].as_str(), Some("LunaPOS Mart Nusantara"));
 
     teardown_test_db(pool, profile, db_name).await;
 }

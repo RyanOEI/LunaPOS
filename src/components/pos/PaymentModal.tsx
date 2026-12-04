@@ -19,8 +19,6 @@ interface PaymentModalProps {
   onClose: () => void;
   subtotal: number;
   invoiceDiscount: number;
-  taxRatePercent: number;
-  taxAmount: number;
   grandTotal: number;
   initialCustomerName: string;
   initialCustomerPhone: string;
@@ -51,8 +49,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onClose,
   subtotal,
   invoiceDiscount,
-  taxRatePercent,
-  taxAmount,
   grandTotal,
   initialCustomerName,
   initialCustomerPhone,
@@ -295,7 +291,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-5">
           {/* Totals Banner */}
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 grid grid-cols-3 gap-3 text-xs">
             <div>
               <span className="text-slate-400">Subtotal</span>
               <div className="font-semibold text-white mt-0.5">
@@ -306,12 +302,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <span className="text-slate-400">Diskon Faktur</span>
               <div className="font-semibold text-amber-400 mt-0.5">
                 -{fmtMoney(invoiceDiscount)}
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-400">PPN ({taxRatePercent}%)</span>
-              <div className="font-semibold text-slate-200 mt-0.5">
-                {fmtMoney(taxAmount)}
               </div>
             </div>
             <div>

@@ -13,7 +13,6 @@ export const StoreProfileForm: React.FC<{
   const [storeName, setStoreName] = useState(settings.store_name);
   const [storeAddress, setStoreAddress] = useState(settings.store_address ?? "");
   const [storePhone, setStorePhone] = useState(settings.store_phone ?? "");
-  const [taxRate, setTaxRate] = useState(String(settings.tax_rate_percent ?? "11"));
   const [currencyCode, setCurrencyCode] = useState(settings.currency_code || "IDR");
   const [receiptHeader, setReceiptHeader] = useState(settings.receipt_header ?? "");
   const [receiptFooter, setReceiptFooter] = useState(settings.receipt_footer ?? "");
@@ -26,7 +25,6 @@ export const StoreProfileForm: React.FC<{
     setStoreName(settings.store_name);
     setStoreAddress(settings.store_address ?? "");
     setStorePhone(settings.store_phone ?? "");
-    setTaxRate(String(settings.tax_rate_percent ?? "11"));
     setCurrencyCode(settings.currency_code || "IDR");
     setReceiptHeader(settings.receipt_header ?? "");
     setReceiptFooter(settings.receipt_footer ?? "");
@@ -41,10 +39,6 @@ export const StoreProfileForm: React.FC<{
       if (trimmedName.length > 150) {
         throw new Error("Nama toko maksimal 150 karakter.");
       }
-      const parsedTax = Number(taxRate);
-      if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
-        throw new Error("Tarif pajak (PPN) harus di antara 0% dan 100%.");
-      }
       const trimmedCur = currencyCode.trim().toUpperCase();
       if (!trimmedCur || trimmedCur.length > 10) {
         throw new Error("Kode mata uang harus 1 hingga 10 karakter.");
@@ -54,7 +48,6 @@ export const StoreProfileForm: React.FC<{
         store_name: trimmedName,
         store_address: storeAddress.trim() || null,
         store_phone: storePhone.trim() || null,
-        tax_rate_percent: parsedTax.toFixed(2),
         currency_code: trimmedCur,
         receipt_header: receiptHeader.trim() || null,
         receipt_footer: receiptFooter.trim() || null,
@@ -64,7 +57,7 @@ export const StoreProfileForm: React.FC<{
     onSuccess: () => {
       setFeedback({
         type: "ok",
-        text: "Pengaturan profil toko & tarif pajak berhasil disimpan.",
+        text: "Pengaturan profil toko berhasil disimpan.",
       });
       void invalidateStoreSettings(queryClient);
     },
@@ -76,10 +69,7 @@ export const StoreProfileForm: React.FC<{
     },
   });
 
-  const taxNum = Number.isFinite(Number(taxRate)) ? Number(taxRate) : 0;
-  const sampleSub = 100000;
-  const sampleTax = Math.round((sampleSub * taxNum) / 100);
-  const sampleTotal = sampleSub + sampleTax;
+  const sampleTotal = 100000;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -95,7 +85,7 @@ export const StoreProfileForm: React.FC<{
         <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
           <Store className="w-5 h-5 text-indigo-400" />
           <h2 className="text-base font-bold text-white">
-            Profil Toko, Pajak & Template Struk
+            Profil Toko & Template Struk
           </h2>
         </div>
 
@@ -128,37 +118,20 @@ export const StoreProfileForm: React.FC<{
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Tarif PPN (%) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step="0.01"
-                required
-                value={taxRate}
-                onChange={(e) => setTaxRate(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Mata Uang *
-              </label>
-              <select
-                value={currencyCode}
-                onChange={(e) => setCurrencyCode(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-indigo-500"
-              >
-                <option value="IDR">IDR (Rp)</option>
-                <option value="USD">USD ($)</option>
-                <option value="SGD">SGD (S$)</option>
-                <option value="MYR">MYR (RM)</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Mata Uang *
+            </label>
+            <select
+              value={currencyCode}
+              onChange={(e) => setCurrencyCode(e.target.value)}
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="IDR">IDR (Rp)</option>
+              <option value="USD">USD ($)</option>
+              <option value="SGD">SGD (S$)</option>
+              <option value="MYR">MYR (RM)</option>
+            </select>
           </div>
 
           <div className="md:col-span-2">
@@ -272,10 +245,6 @@ export const StoreProfileForm: React.FC<{
             <span>Subtotal</span>
             <span>100.000</span>
           </div>
-          <div className="flex justify-between">
-            <span>PPN ({taxNum}%)</span>
-            <span>{sampleTax.toLocaleString("id-ID")}</span>
-          </div>
           <div className="flex justify-between font-bold text-xs mt-1 pt-1 border-t border-slate-400">
             <span>TOTAL</span>
             <span>
@@ -284,6 +253,9 @@ export const StoreProfileForm: React.FC<{
             </span>
           </div>
           <div className="my-2 border-t border-dashed border-slate-400" />
+          <div className="text-center text-[10px] text-slate-700">
+            Harga sudah termasuk pajak
+          </div>
           <div className="text-center text-[10px] text-slate-700 whitespace-pre-line">
             {receiptFooter.trim() || "Terima Kasih Atas Kunjungan Anda"}
           </div>

@@ -826,11 +826,6 @@ pub fn format_sale_receipt(settings: &StoreSettings, detail: &SaleDetail, paper_
             w,
         ));
     }
-    lines.push(lr_line(
-        &format!("PPN ({}%)", format_qty(settings.tax_rate_percent)),
-        &format_money(cur, detail.sale.tax_amount),
-        w,
-    ));
     lines.push(dsep.clone());
     lines.push(lr_line("TOTAL", &format_money(cur, detail.sale.grand_total), w));
     lines.push(sep.clone());
@@ -861,6 +856,7 @@ pub fn format_sale_receipt(settings: &StoreSettings, detail: &SaleDetail, paper_
     }
 
     lines.push(sep);
+    lines.push(center_line("Harga sudah termasuk pajak", w));
     if let Some(ftr) = &settings.receipt_footer {
         for part in ftr.lines() {
             if !part.trim().is_empty() {

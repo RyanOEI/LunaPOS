@@ -177,7 +177,6 @@ struct AllocatedSaleItem {
     gross_sales: Decimal,
     allocated_discount: Decimal,
     net_sales: Decimal,
-    allocated_tax: Decimal,
     grand_total: Decimal,
     cogs_fifo: Decimal,
     is_matched: bool,
@@ -196,7 +195,6 @@ struct AllocatedSale {
     status: String,
     sale_subtotal: Decimal,
     sale_discount: Decimal,
-    sale_tax: Decimal,
     sale_grand_total: Decimal,
     items: Vec<AllocatedSaleItem>,
     all_payment_methods: Vec<String>,
@@ -222,7 +220,6 @@ async fn load_allocated_sales(
                s.customer_name,
                s.subtotal,
                s.discount_amount,
-               s.tax_amount,
                s.grand_total,
                s.change_amount,
                s.payment_status,
@@ -376,7 +373,6 @@ async fn load_allocated_sales(
         let sale_id: Uuid = sr.get("sale_id");
         let sale_subtotal: Decimal = sr.get("subtotal");
         let sale_discount: Decimal = sr.get("discount_amount");
-        let sale_tax: Decimal = sr.get("tax_amount");
         let sale_grand_total: Decimal = sr.get("grand_total");
         let sale_change_amount: Decimal = sr.get("change_amount");
 
@@ -388,15 +384,10 @@ async fn load_allocated_sales(
             .zip(disc_alloc.iter())
             .map(|(it, &d)| it.gross_sales - d)
             .collect();
-        let tax_alloc = allocate_proportional(sale_tax, &net_alloc);
 
-        let expected_grand = (sale_subtotal - sale_discount) + sale_tax;
+        let expected_grand = sale_subtotal - sale_discount;
         let grand_alloc: Vec<Decimal> = if sale_grand_total == expected_grand {
-            net_alloc
-                .iter()
-                .zip(tax_alloc.iter())
-                .map(|(&n, &t)| n + t)
-                .collect()
+            net_alloc.clone()
         } else {
             allocate_proportional(sale_grand_total, &net_alloc)
         };
@@ -416,7 +407,6 @@ async fn load_allocated_sales(
                 gross_sales: it.gross_sales,
                 allocated_discount: disc_alloc[idx],
                 net_sales: net_alloc[idx],
-                allocated_tax: tax_alloc[idx],
                 grand_total: grand_alloc[idx],
                 cogs_fifo: it.cogs_fifo,
                 is_matched: it.is_matched,
@@ -499,7 +489,6 @@ async fn load_allocated_sales(
             status: sr.get("status"),
             sale_subtotal,
             sale_discount,
-            sale_tax,
             sale_grand_total,
             items,
             all_payment_methods,
@@ -515,7 +504,7 @@ async fn load_allocated_sales(
 /// Split-payment `payment_method` filter contract:
 /// - Invoices containing at least one payment leg with the requested `payment_method`
 ///   are included in `items`, KPI totals (`total_gross_sales`, `total_discount`,
-///   `total_tax`, `total_net_sales`, `total_grand_sales`), `by_product`, `by_category`,
+///   `total_net_sales`, `total_grand_sales`), `by_product`, `by_category`,
 ///   and `by_cashier` at full invoice/matched-item value.
 /// - `by_payment_method` contains only the filtered `payment_method` leg(s), summing
 ///   net collected payment amounts (after deducting cash `change_amount`).
@@ -529,7 +518,6 @@ pub async fn sales_report(pool: &PgPool, filter: ReportFilter) -> Result<SalesRe
     let mut items = Vec::with_capacity(allocated_sales.len());
     let mut total_gross_sales = Decimal::ZERO;
     let mut total_discount = Decimal::ZERO;
-    let mut total_tax = Decimal::ZERO;
     let mut total_net_sales = Decimal::ZERO;
     let mut total_grand_sales = Decimal::ZERO;
 
@@ -572,34 +560,30 @@ pub async fn sales_report(pool: &PgPool, filter: ReportFilter) -> Result<SalesRe
     let mut pm_map: HashMap<String, PmAcc> = HashMap::new();
 
     for sale in allocated_sales {
-        let (inv_subtotal, inv_discount, inv_tax, inv_net, inv_grand) = if sale.items.is_empty() {
+        let (inv_subtotal, inv_discount, inv_net, inv_grand) = if sale.items.is_empty() {
             let net = sale.sale_subtotal - sale.sale_discount;
             (
                 sale.sale_subtotal,
                 sale.sale_discount,
-                sale.sale_tax,
                 net,
                 sale.sale_grand_total,
             )
         } else {
             let mut sub = Decimal::ZERO;
             let mut disc = Decimal::ZERO;
-            let mut tax = Decimal::ZERO;
             let mut net = Decimal::ZERO;
             let mut grand = Decimal::ZERO;
             for it in sale.items.iter().filter(|it| it.is_matched) {
                 sub += it.gross_sales;
                 disc += it.allocated_discount;
-                tax += it.allocated_tax;
                 net += it.net_sales;
                 grand += it.grand_total;
             }
-            (sub, disc, tax, net, grand)
+            (sub, disc, net, grand)
         };
 
         total_gross_sales += inv_subtotal;
         total_discount += inv_discount;
-        total_tax += inv_tax;
         total_net_sales += inv_net;
         total_grand_sales += inv_grand;
 
@@ -612,7 +596,6 @@ pub async fn sales_report(pool: &PgPool, filter: ReportFilter) -> Result<SalesRe
             customer_name: sale.customer_name,
             subtotal: inv_subtotal,
             discount_amount: inv_discount,
-            tax_amount: inv_tax,
             net_sales: inv_net,
             grand_total: inv_grand,
             payment_status: sale.payment_status,
@@ -763,7 +746,6 @@ pub async fn sales_report(pool: &PgPool, filter: ReportFilter) -> Result<SalesRe
         total_sales_count: items.len() as i64,
         total_gross_sales,
         total_discount,
-        total_tax,
         total_net_sales,
         total_grand_sales,
         items,
@@ -808,21 +790,18 @@ pub async fn gross_profit_report(
 
     let mut total_gross_sales = Decimal::ZERO;
     let mut total_discount = Decimal::ZERO;
-    let mut total_tax = Decimal::ZERO;
     let mut total_net_sales = Decimal::ZERO;
     let mut total_cogs = Decimal::ZERO;
 
     for sale in allocated_sales {
         let mut inv_gross = Decimal::ZERO;
         let mut inv_discount = Decimal::ZERO;
-        let mut inv_tax = Decimal::ZERO;
         let mut inv_net = Decimal::ZERO;
         let mut inv_cogs = Decimal::ZERO;
 
         for it in sale.items.iter().filter(|it| it.is_matched) {
             inv_gross += it.gross_sales;
             inv_discount += it.allocated_discount;
-            inv_tax += it.allocated_tax;
             inv_net += it.net_sales;
             inv_cogs += it.cogs_fifo;
 
@@ -853,7 +832,6 @@ pub async fn gross_profit_report(
         if sale.items.is_empty() {
             inv_gross = sale.sale_subtotal;
             inv_discount = sale.sale_discount;
-            inv_tax = sale.sale_tax;
             inv_net = sale.sale_subtotal - sale.sale_discount;
         }
 
@@ -862,7 +840,6 @@ pub async fn gross_profit_report(
 
         total_gross_sales += inv_gross;
         total_discount += inv_discount;
-        total_tax += inv_tax;
         total_net_sales += inv_net;
         total_cogs += inv_cogs;
 
@@ -933,7 +910,6 @@ pub async fn gross_profit_report(
         total_gross_sales,
         total_discount,
         total_net_sales,
-        total_tax,
         total_cogs,
         gross_profit,
         gross_margin_percent,
