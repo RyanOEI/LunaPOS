@@ -301,7 +301,8 @@ async fn test_1_pos_barcode_scan_cash_checkout_and_fifo_depletion() {
     assert!(res.receipt_printed);
     assert!(res.drawer_kicked);
     assert!(res.receipt_text.contains(&res.invoice_number));
-    assert!(res.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!res.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!res.receipt_text.contains("Lokasi:"));
     assert!(!res.receipt_text.contains("PPN"));
 
     // Verify FIFO depletion: 10 from B1 @ 3000 (0 left), 2 from B2 @ 4000 (18 left)

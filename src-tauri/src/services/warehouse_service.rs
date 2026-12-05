@@ -269,9 +269,6 @@ pub async fn create_receipt(
         }
         validate_numeric_18_4(qty_input, "Receipt item quantity")?;
 
-        let unit_cost_input = item.unit_cost_input.round_dp(2);
-        validate_numeric_18_2(unit_cost_input, "Receipt unit cost")?;
-
         let factor_to_base = resolve_product_unit_factor(
             &mut tx,
             item.product_id,
@@ -288,13 +285,34 @@ pub async fn create_receipt(
         }
         validate_numeric_18_4(qty_base, "Receipt base quantity")?;
 
-        let unit_cost_base =
-            checked_div_dec(unit_cost_input, factor_to_base, "Receipt unit cost base")?.round_dp(4);
-        validate_numeric_18_4(unit_cost_base, "Receipt unit cost base")?;
-
-        let subtotal =
-            checked_mul_dec(qty_input, unit_cost_input, "Receipt item subtotal")?.round_dp(2);
-        validate_numeric_18_2(subtotal, "Receipt item subtotal")?;
+        let (unit_cost_input, unit_cost_base, subtotal) =
+            if let Some(raw_line_total) = item.line_total_input {
+                if raw_line_total < Decimal::ZERO {
+                    return Err(AppError::Validation(
+                        "Receipt line total cannot be negative".to_string(),
+                    ));
+                }
+                let subtotal = raw_line_total.round_dp(2);
+                validate_numeric_18_2(subtotal, "Receipt item subtotal")?;
+                let unit_cost_input =
+                    checked_div_dec(subtotal, qty_input, "Receipt unit cost")?.round_dp(2);
+                validate_numeric_18_2(unit_cost_input, "Receipt unit cost")?;
+                let unit_cost_base =
+                    checked_div_dec(subtotal, qty_base, "Receipt unit cost base")?.round_dp(4);
+                validate_numeric_18_4(unit_cost_base, "Receipt unit cost base")?;
+                (unit_cost_input, unit_cost_base, subtotal)
+            } else {
+                let unit_cost_input = item.unit_cost_input.round_dp(2);
+                validate_numeric_18_2(unit_cost_input, "Receipt unit cost")?;
+                let unit_cost_base =
+                    checked_div_dec(unit_cost_input, factor_to_base, "Receipt unit cost base")?
+                        .round_dp(4);
+                validate_numeric_18_4(unit_cost_base, "Receipt unit cost base")?;
+                let subtotal =
+                    checked_mul_dec(qty_input, unit_cost_input, "Receipt item subtotal")?.round_dp(2);
+                validate_numeric_18_2(subtotal, "Receipt item subtotal")?;
+                (unit_cost_input, unit_cost_base, subtotal)
+            };
 
         let batch_number = {
             let trimmed = item.batch_number.trim();

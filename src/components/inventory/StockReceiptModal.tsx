@@ -15,6 +15,7 @@ import { ProductSearchSelect } from "./ProductSearchSelect";
 import {
   addMoney,
   calcLineGross,
+  divMoney,
   mulQty,
   roundMoney,
   roundQty,
@@ -54,6 +55,8 @@ interface ReceiptItemRow {
   unit_id: string;
   qty_input: string;
   unit_cost_input: string;
+  total_cost_input: string;
+  cost_mode: "UNIT" | "TOTAL";
   batch_number: string;
   expiry_date: string;
 }
@@ -113,6 +116,8 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
       unit_id: baseUnit?.from_unit_id || "",
       qty_input: "1",
       unit_cost_input: "0",
+      total_cost_input: "0",
+      cost_mode: "UNIT",
       batch_number: makeBatchSuffix(),
       expiry_date: "",
     };
@@ -137,15 +142,19 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
     setItems(activeProducts.length > 0 ? [createRowForProduct(prefillProd)] : []);
   }, [isOpen, prefillProductId, activeLocations.length, activeProducts.length]);
 
+  const getLineSubtotal = (item: ReceiptItemRow): number => {
+    const q = parseFloat(item.qty_input) || 0;
+    if (!Number.isFinite(q) || q <= 0) return 0;
+    if (item.cost_mode === "TOTAL") {
+      const t = parseFloat(item.total_cost_input) || 0;
+      return Number.isFinite(t) && t >= 0 ? roundMoney(t) : 0;
+    }
+    const c = parseFloat(item.unit_cost_input) || 0;
+    return Number.isFinite(c) && c >= 0 ? calcLineGross(q, c) : 0;
+  };
+
   const totalAmount = useMemo(() => {
-    return items.reduce((sum, item) => {
-      const q = parseFloat(item.qty_input) || 0;
-      const c = parseFloat(item.unit_cost_input) || 0;
-      if (!Number.isFinite(q) || !Number.isFinite(c) || q <= 0 || c < 0) {
-        return sum;
-      }
-      return addMoney(sum, calcLineGross(q, c));
-    }, 0);
+    return items.reduce((sum, item) => addMoney(sum, getLineSubtotal(item)), 0);
   }, [items]);
 
   const effectivePaidAmount = useMemo(() => {
@@ -274,7 +283,13 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
         setError(`Baris #${i + 1}: Kuantitas harus lebih besar dari 0.`);
         return;
       }
-      if (!Number.isFinite(c) || c < 0) {
+      if (it.cost_mode === "TOTAL") {
+        const t = parseFloat(it.total_cost_input);
+        if (!Number.isFinite(t) || t < 0) {
+          setError(`Baris #${i + 1}: Total bayar tidak valid.`);
+          return;
+        }
+      } else if (!Number.isFinite(c) || c < 0) {
         setError(`Baris #${i + 1}: Harga beli tidak valid.`);
         return;
       }
@@ -319,6 +334,10 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
         unit_id: it.unit_id,
         qty_input: roundQty(it.qty_input),
         unit_cost_input: roundMoney(it.unit_cost_input),
+        line_total_input:
+          it.cost_mode === "TOTAL"
+            ? roundMoney(it.total_cost_input || "0")
+            : null,
         batch_number: it.batch_number.trim(),
         expiry_date: it.expiry_date || null,
       })),
@@ -514,9 +533,8 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
               );
               const factor = Number(unitDetail?.factor_to_base || 1);
               const qtyNum = parseFloat(row.qty_input) || 0;
-              const costNum = parseFloat(row.unit_cost_input) || 0;
               const qtyBase = mulQty(qtyNum, factor);
-              const subtotal = calcLineGross(qtyNum, costNum);
+              const subtotal = getLineSubtotal(row);
 
               return (
                 <div
@@ -586,9 +604,37 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                         min="0.0001"
                         step="any"
                         value={row.qty_input}
-                        onChange={(e) =>
-                          updateItem(idx, { qty_input: e.target.value })
-                        }
+                        onFocus={(e) => e.currentTarget.select()}
+                        onClick={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const rawQty = e.target.value;
+                          const q = parseFloat(rawQty);
+                          if (row.cost_mode === "TOTAL") {
+                            const t = parseFloat(row.total_cost_input);
+                            updateItem(idx, {
+                              qty_input: rawQty,
+                              unit_cost_input:
+                                Number.isFinite(q) &&
+                                q > 0 &&
+                                Number.isFinite(t) &&
+                                t >= 0
+                                  ? String(divMoney(t, q))
+                                  : "0",
+                            });
+                          } else {
+                            const c = parseFloat(row.unit_cost_input);
+                            updateItem(idx, {
+                              qty_input: rawQty,
+                              total_cost_input:
+                                Number.isFinite(q) &&
+                                q > 0 &&
+                                Number.isFinite(c) &&
+                                c >= 0
+                                  ? String(calcLineGross(q, c))
+                                  : "0",
+                            });
+                          }
+                        }}
                         className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
                       />
                     </div>
@@ -602,18 +648,66 @@ export const StockReceiptModal: React.FC<StockReceiptModalProps> = ({
                         min="0"
                         step="any"
                         value={row.unit_cost_input}
-                        onChange={(e) =>
-                          updateItem(idx, { unit_cost_input: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-indigo-500"
+                        onFocus={(e) => e.currentTarget.select()}
+                        onClick={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const rawUnitCost = e.target.value;
+                          const c = parseFloat(rawUnitCost);
+                          const q = parseFloat(row.qty_input);
+                          updateItem(idx, {
+                            cost_mode: "UNIT",
+                            unit_cost_input: rawUnitCost,
+                            total_cost_input:
+                              Number.isFinite(q) &&
+                              q > 0 &&
+                              Number.isFinite(c) &&
+                              c >= 0
+                                ? String(calcLineGross(q, c))
+                                : "0",
+                          });
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl bg-slate-900 border text-white text-xs focus:outline-none focus:border-indigo-500 ${
+                          row.cost_mode === "UNIT"
+                            ? "border-slate-700"
+                            : "border-slate-800 text-slate-300"
+                        }`}
                       />
                     </div>
 
                     <div>
                       <label className="block text-[11px] text-slate-400 mb-1">
-                        Subtotal
+                        Total Bayar Baris (Rp)
                       </label>
-                      <div className="px-3 py-2 rounded-xl bg-slate-900/60 border border-slate-800 text-emerald-400 font-bold text-xs">
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={row.total_cost_input}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onClick={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const rawTotalCost = e.target.value;
+                          const t = parseFloat(rawTotalCost);
+                          const q = parseFloat(row.qty_input);
+                          updateItem(idx, {
+                            cost_mode: "TOTAL",
+                            total_cost_input: rawTotalCost,
+                            unit_cost_input:
+                              Number.isFinite(q) &&
+                              q > 0 &&
+                              Number.isFinite(t) &&
+                              t >= 0
+                                ? String(divMoney(t, q))
+                                : "0",
+                          });
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl bg-slate-900 border text-emerald-400 font-bold text-xs focus:outline-none focus:border-indigo-500 ${
+                          row.cost_mode === "TOTAL"
+                            ? "border-emerald-600/60"
+                            : "border-slate-800"
+                        }`}
+                      />
+                      <div className="mt-1 text-[10px] text-slate-500 text-right">
                         {formatRupiah(subtotal)}
                       </div>
                     </div>

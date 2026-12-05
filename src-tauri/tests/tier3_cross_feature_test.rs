@@ -216,6 +216,7 @@ async fn test_tier3_chained_uom_receipt_fifo_pos_gross_profit_stock_card_excel()
                 unit_id: u_dus.id,
                 qty_input: dec!(2),
                 unit_cost_input: dec!(120000),
+                line_total_input: None,
                 batch_number: "T3-B1".to_string(),
                 expiry_date: None,
             }],
@@ -244,6 +245,7 @@ async fn test_tier3_chained_uom_receipt_fifo_pos_gross_profit_stock_card_excel()
                 unit_id: u_dus.id,
                 qty_input: dec!(1),
                 unit_cost_input: dec!(180000),
+                line_total_input: None,
                 batch_number: "T3-B2".to_string(),
                 expiry_date: None,
             }],
@@ -437,6 +439,7 @@ async fn test_tier3_inter_location_transfer_fifo_and_valuation() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(50),
                 unit_cost_input: dec!(10000),
+                line_total_input: None,
                 batch_number: "TRF-ORIG-01".to_string(),
                 expiry_date: Some(expiry),
             }],
@@ -510,6 +513,7 @@ async fn test_tier3_inter_location_transfer_fifo_and_valuation() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(20),
                 unit_cost_input: dec!(14000),
+                line_total_input: None,
                 batch_number: "POS-NEW-02".to_string(),
                 expiry_date: None,
             }],
@@ -666,6 +670,7 @@ async fn test_tier3_credit_partial_pos_sale_ar_installments_void_and_aging() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(10),
                 unit_cost_input: dec!(50000),
+                line_total_input: None,
                 batch_number: "AR-BATCH-01".to_string(),
                 expiry_date: None,
             }],
@@ -945,6 +950,7 @@ async fn test_tier3_store_settings_checkout_reports_reconciliation_excel_and_aud
                 unit_id: u_pcs.id,
                 qty_input: dec!(20),
                 unit_cost_input: dec!(5000),
+                line_total_input: None,
                 batch_number: "SNACK-BATCH-01".to_string(),
                 expiry_date: None,
             }],
@@ -984,7 +990,8 @@ async fn test_tier3_store_settings_checkout_reports_reconciliation_excel_and_aud
     .await
     .unwrap();
     assert_eq!(s1.grand_total, dec!(50000));
-    assert!(s1.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!s1.receipt_text.contains("Harga sudah termasuk pajak"));
+    assert!(!s1.receipt_text.contains("Lokasi:"));
     assert!(!s1.receipt_text.contains("PPN"));
 
     //    Sale 2 (QRIS): subtotal 50,000, discount 10,000, net/grand = 40,000

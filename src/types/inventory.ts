@@ -58,6 +58,7 @@ export interface StockReceiptItemInput {
   unit_id: string;
   qty_input: number;
   unit_cost_input: number;
+  line_total_input?: number | null;
   batch_number: string;
   expiry_date: string | null;
 }

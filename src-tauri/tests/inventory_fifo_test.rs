@@ -810,6 +810,7 @@ async fn test_5_credit_and_partial_receipt_creates_payable_ledger() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(10),
                 unit_cost_input: dec!(15000),
+                line_total_input: None,
                 batch_number: "REC-CRED-01".to_string(),
                 expiry_date: None,
             }],
@@ -855,6 +856,7 @@ async fn test_5_credit_and_partial_receipt_creates_payable_ledger() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(10),
                 unit_cost_input: dec!(20000),
+                line_total_input: None,
                 batch_number: "REC-PART-01".to_string(),
                 expiry_date: None,
             }],
@@ -905,6 +907,7 @@ async fn test_5_credit_and_partial_receipt_creates_payable_ledger() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(4),
                 unit_cost_input: dec!(20000),
+                line_total_input: None,
                 batch_number: "REC-CASH-01".to_string(),
                 expiry_date: None,
             }],
@@ -932,6 +935,7 @@ async fn test_5_credit_and_partial_receipt_creates_payable_ledger() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(1),
                 unit_cost_input: dec!(10000),
+                line_total_input: None,
                 batch_number: "REC-INV-01".to_string(),
                 expiry_date: None,
             }],
@@ -1085,6 +1089,7 @@ async fn test_6_database_views_summary_batch_units_and_low_stock_alerts() {
                 unit_id: u_bks.id,
                 qty_input: dec!(150),
                 unit_cost_input: dec!(3500),
+                line_total_input: None,
                 batch_number: "SNK-01".to_string(),
                 expiry_date: None,
             }],
@@ -1139,6 +1144,7 @@ async fn test_6_database_views_summary_batch_units_and_low_stock_alerts() {
                 unit_id: u_bks.id,
                 qty_input: dec!(100),
                 unit_cost_input: dec!(3500),
+                line_total_input: None,
                 batch_number: "SNK-02".to_string(),
                 expiry_date: None,
             }],
@@ -1172,6 +1178,7 @@ async fn test_6_database_views_summary_batch_units_and_low_stock_alerts() {
                 unit_id: u_bks.id,
                 qty_input: dec!(200),
                 unit_cost_input: dec!(3500),
+                line_total_input: None,
                 batch_number: "SNK-03".to_string(),
                 expiry_date: None,
             }],
@@ -1401,6 +1408,7 @@ async fn test_7_decimal_precision_and_rounding_boundaries() {
                     unit_id: u_kg.id,
                     qty_input: dec!(2.0000),
                     unit_cost_input: dec!(10.125),
+                    line_total_input: None,
                     batch_number: "PREC-REC-01".to_string(),
                     expiry_date: None,
                 },
@@ -1410,6 +1418,7 @@ async fn test_7_decimal_precision_and_rounding_boundaries() {
                     unit_id: u_kg.id,
                     qty_input: dec!(1.50004),
                     unit_cost_input: dec!(10.135),
+                    line_total_input: None,
                     batch_number: "PREC-REC-02".to_string(),
                     expiry_date: None,
                 },
@@ -1576,6 +1585,7 @@ async fn test_tier2_warehouse_preround_overflow_and_concurrent_deadlock_preventi
                     unit_id: u_kg.id,
                     qty_input: dec!(10),
                     unit_cost_input: dec!(5000),
+                    line_total_input: None,
                     batch_number: "T2-B1".to_string(),
                     expiry_date: None,
                 },
@@ -1585,6 +1595,7 @@ async fn test_tier2_warehouse_preround_overflow_and_concurrent_deadlock_preventi
                     unit_id: u_kg.id,
                     qty_input: dec!(10),
                     unit_cost_input: dec!(6000),
+                    line_total_input: None,
                     batch_number: "T2-B2".to_string(),
                     expiry_date: None,
                 },
@@ -1694,6 +1705,7 @@ async fn test_tier2_warehouse_preround_overflow_and_concurrent_deadlock_preventi
                 unit_id: u_kg.id,
                 qty_input: dec!(99_999_999_999_999),
                 unit_cost_input: dec!(1000),
+                line_total_input: None,
                 batch_number: "OVF-B1".to_string(),
                 expiry_date: None,
             }],
@@ -1940,6 +1952,7 @@ async fn test_location_delete_vs_warehouse_and_pos_concurrency_races() {
                 unit_id: u_pcs.id,
                 qty_input: dec!(100),
                 unit_cost_input: dec!(500),
+                line_total_input: None,
                 batch_number: "RACE-SRC-B1".to_string(),
                 expiry_date: None,
             }],
@@ -1997,6 +2010,7 @@ async fn test_location_delete_vs_warehouse_and_pos_concurrency_races() {
                         unit_id,
                         qty_input: dec!(5),
                         unit_cost_input: dec!(500),
+                        line_total_input: None,
                         batch_number: format!("RACE-REC-{}", round),
                         expiry_date: None,
                     }],
@@ -2204,6 +2218,7 @@ async fn test_location_delete_vs_warehouse_and_pos_concurrency_races() {
                     unit_id: u_pcs.id,
                     qty_input: dec!(5),
                     unit_cost_input: dec!(500),
+                    line_total_input: None,
                     batch_number: format!("POS-DEACT-B-{}", round),
                     expiry_date: None,
                 }],
@@ -2333,6 +2348,7 @@ async fn test_location_delete_vs_warehouse_and_pos_concurrency_races() {
                     unit_id: u_pcs.id,
                     qty_input: dec!(100),
                     unit_cost_input: dec!(500),
+                    line_total_input: None,
                     batch_number: format!("CAN-{}", tag),
                     expiry_date: None,
                 }],
@@ -2531,6 +2547,7 @@ async fn test_default_pos_switch_vs_create_transfer_no_deadlock() {
                     unit_id: u_pcs.id,
                     qty_input: dec!(1000),
                     unit_cost_input: dec!(500),
+                    line_total_input: None,
                     batch_number: format!("DLK-SEED-{}", tag),
                     expiry_date: None,
                 }],
@@ -2729,6 +2746,140 @@ async fn test_default_pos_switch_vs_create_transfer_no_deadlock() {
         .unwrap();
         assert_eq!(default_count, 1, "Round {}: exactly one active default POS must exist", round);
     }
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}
+
+#[tokio::test]
+async fn test_receipt_line_total_input_exact_without_rounding_drift() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+    let admin_id = get_admin_user_id(&pool).await;
+    let loc_id = get_default_location(&pool).await.id;
+
+    let cat = category_create(
+        &pool,
+        CategoryInput {
+            name: "Total Cost Cat".to_string(),
+            description: None,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let u_pcs = unit_create(
+        &pool,
+        UnitInput {
+            name: "Pcs Total".to_string(),
+            symbol: "PcsT".to_string(),
+            measurement_type: "COUNT".to_string(),
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let u_box = unit_create(
+        &pool,
+        UnitInput {
+            name: "Box Total".to_string(),
+            symbol: "BoxT".to_string(),
+            measurement_type: "PACKAGING".to_string(),
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let prod = product_create(
+        &pool,
+        ProductCreateInput {
+            sku: "TOT-001".to_string(),
+            name: "Item Beli Paket Total".to_string(),
+            description: None,
+            category_id: cat.id,
+            base_unit_id: u_pcs.id,
+            min_stock_qty: dec!(1),
+            min_stock_unit_id: u_pcs.id,
+            reorder_point_qty: dec!(2),
+            reorder_point_unit_id: u_pcs.id,
+            units: vec![
+                ProductUnitInput {
+                    id: None,
+                    from_unit_id: u_pcs.id,
+                    to_unit_id: u_pcs.id,
+                    conversion_factor: dec!(1),
+                    barcode: None,
+                    selling_price: dec!(5000),
+                    is_base_unit: true,
+                },
+                ProductUnitInput {
+                    id: None,
+                    from_unit_id: u_box.id,
+                    to_unit_id: u_pcs.id,
+                    conversion_factor: dec!(10),
+                    barcode: None,
+                    selling_price: dec!(48000),
+                    is_base_unit: false,
+                },
+            ],
+        },
+    )
+    .await
+    .unwrap();
+
+    let box_pu = prod.units.iter().find(|u| u.from_unit_id == u_box.id).unwrap();
+
+    // Buy 3 Box (30 Pcs base) for exact total Rp 100,000.00
+    let receipt = create_receipt(
+        &pool,
+        StockReceiptInput {
+            supplier_name: Some("Supplier Paket".to_string()),
+            supplier_contact: None,
+            location_id: loc_id,
+            payment_type: "CASH".to_string(),
+            due_date: None,
+            paid_amount: dec!(100000),
+            notes: None,
+            items: vec![StockReceiptItemInput {
+                product_id: prod.product.id,
+                product_unit_id: box_pu.id,
+                unit_id: u_box.id,
+                qty_input: dec!(3),
+                unit_cost_input: dec!(33333.33),
+                line_total_input: Some(dec!(100000)),
+                batch_number: "BATCH-EXACT-TOT".to_string(),
+                expiry_date: None,
+            }],
+        },
+        admin_id,
+    )
+    .await
+    .unwrap();
+
+    // Must match 100,000.00 exact (not 3 * 33333.33 = 99,999.99)
+    assert_eq!(receipt.total_amount, dec!(100000.00));
+
+    let item_row = sqlx::query(
+        "SELECT unit_cost_input, subtotal FROM stock_receipt_items WHERE receipt_id = $1",
+    )
+    .bind(receipt.receipt_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stored_unit_cost: Decimal = item_row.get("unit_cost_input");
+    let stored_subtotal: Decimal = item_row.get("subtotal");
+    assert_eq!(stored_unit_cost, dec!(33333.33));
+    assert_eq!(stored_subtotal, dec!(100000.00));
+
+    // Base cost computed directly from exact line total / 30 base units = 3333.3333
+    let base_cost: Decimal = sqlx::query_scalar(
+        "SELECT unit_cost_base FROM inventory_batches WHERE batch_number = 'BATCH-EXACT-TOT'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(base_cost, dec!(3333.3333));
 
     teardown_test_db(pool, profile, test_db_name).await;
 }

@@ -4,6 +4,7 @@ import {
   addQty,
   calcLineGross,
   compareQty,
+  divMoney,
   mulQty,
 } from "../../src/components/pos/money.ts";
 import {
@@ -381,4 +382,12 @@ test("ProductSearchSelect utils match by name, SKU, and barcode (with unit resol
   // Ambiguous empty/no match returns null
   assert.equal(resolveExactBarcodeOrSingleMatch(sampleProducts, ""), null);
   assert.equal(resolveExactBarcodeOrSingleMatch(sampleProducts, "TIDAK-ADA"), null);
+});
+
+test("divMoney computes exact half-up unit cost from total cost and quantity", () => {
+  assert.equal(divMoney(100000, 3), 33333.33);
+  assert.equal(divMoney(200000, 3), 66666.67);
+  assert.equal(divMoney(100000, 4), 25000);
+  assert.equal(divMoney(1, 2), 0.5);
+  assert.equal(divMoney(1000, 0), 0);
 });

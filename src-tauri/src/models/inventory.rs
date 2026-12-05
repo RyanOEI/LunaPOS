@@ -112,6 +112,8 @@ pub struct StockReceiptItemInput {
     pub unit_id: Uuid,
     pub qty_input: Decimal,
     pub unit_cost_input: Decimal,
+    #[serde(default)]
+    pub line_total_input: Option<Decimal>,
     pub batch_number: String,
     pub expiry_date: Option<NaiveDate>,
 }

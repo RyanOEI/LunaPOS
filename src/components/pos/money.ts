@@ -136,6 +136,30 @@ export function calcLineGross(
   );
 }
 
+/**
+ * Divide a total monetary amount by a quantity (4dp) and round half-up to 2dp.
+ */
+export function divMoney(
+  totalAmount: number | string,
+  qtyInput: number | string
+): number {
+  const total = roundHalfUp(parseDec(totalAmount), 2);
+  const qty = roundHalfUp(parseDec(qtyInput), 4);
+  if (qty.coeff <= 0n || total.coeff === 0n) return 0;
+
+  // We want (total.coeff / 10^2) / (qty.coeff / 10^4) rounded half-up to 2dp (scale = 2).
+  // Scaled by 10^2 => quotient of (total.coeff * 10^4 * 10^2) / (qty.coeff * 10^2) = (total.coeff * 10^4) / qty.coeff,
+  // with half-up tie break: remainder * 2 >= qty.coeff.
+  const scaleFactor = 10n ** BigInt(qty.scale); // 10^4
+  const numerator = total.coeff * scaleFactor;
+  const quotient = numerator / qty.coeff;
+  const remainder = numerator % qty.coeff;
+  const absRem = remainder < 0n ? -remainder : remainder;
+  const rounded =
+    absRem * 2n >= qty.coeff ? quotient + (numerator >= 0n ? 1n : -1n) : quotient;
+  return decToNumber({ coeff: rounded, scale: 2 });
+}
+
 export function calcPercentAmount(
   baseAmount: number | string,
   percent: number | string

@@ -253,9 +253,6 @@ export const StoreProfileForm: React.FC<{
             </span>
           </div>
           <div className="my-2 border-t border-dashed border-slate-400" />
-          <div className="text-center text-[10px] text-slate-700">
-            Harga sudah termasuk pajak
-          </div>
           <div className="text-center text-[10px] text-slate-700 whitespace-pre-line">
             {receiptFooter.trim() || "Terima Kasih Atas Kunjungan Anda"}
           </div>

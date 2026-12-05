@@ -863,7 +863,6 @@ pub fn format_sale_receipt(settings: &StoreSettings, detail: &SaleDetail, paper_
     }
 
     lines.push(sep);
-    lines.push(center_line("Harga sudah termasuk pajak", w));
     if let Some(ftr) = &settings.receipt_footer {
         for part in ftr.lines() {
             if !part.trim().is_empty() {
@@ -919,8 +918,9 @@ pub fn build_escpos_bytes(receipt_text: &str, auto_cut: bool) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     // ESC @ (Initialize printer)
     buf.extend_from_slice(&[0x1B, 0x40]);
-    buf.extend_from_slice(receipt_text.as_bytes());
-    buf.extend_from_slice(b"\n\n\n");
+    buf.extend_from_slice(receipt_text.trim_end_matches('\n').as_bytes());
+    // Feed 7 lines (flush last footer row + clear physical printhead-to-cutter gap)
+    buf.extend_from_slice(b"\n\n\n\n\n\n\n");
     if auto_cut {
         // GS V 0 (Full cut)
         buf.extend_from_slice(&[0x1D, 0x56, 0x00]);
@@ -1456,4 +1456,23 @@ pub fn prepare_simulated_barcode_scan(
             ),
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_escpos_bytes;
+
+    #[test]
+    fn test_build_escpos_bytes_feeds_footer_before_cut() {
+        let with_cut = build_escpos_bytes("Footer Struk\n", true);
+        let expected_tail = b"Footer Struk\n\n\n\n\n\n\n\x1d\x56\x00";
+        assert!(
+            with_cut.ends_with(expected_tail),
+            "ESC/POS bytes should trim trailing newlines and emit 7 line feeds before GS V 0 cut"
+        );
+
+        let without_cut = build_escpos_bytes("Footer Struk", false);
+        assert!(without_cut.ends_with(b"Footer Struk\n\n\n\n\n\n\n"));
+        assert!(!without_cut.windows(3).any(|w| w == [0x1D, 0x56, 0x00]));
+    }
 }
