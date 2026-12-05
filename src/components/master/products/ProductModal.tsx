@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Boxes, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertCircle, Boxes, Loader2, X } from "lucide-react";
 import { api } from "../../../lib/tauri";
 import type {
   Category,
@@ -182,13 +182,6 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     }
   }, [isOpen, baseUnitId, units, minStockUnitId, reorderPointUnitId]);
 
-  // Helper to generate SKU
-  const handleGenerateSku = () => {
-    const prefix = name ? name.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() : "PROD";
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    setSku(`${prefix}-${rand}`);
-  };
-
   // Defined units for threshold selectors
   const definedUnits = useMemo(() => {
     const ids = new Set(units.map((u) => u.from_unit_id));
@@ -200,7 +193,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!sku.trim()) {
+    if (productWithUnits && !sku.trim()) {
       setError("SKU produk wajib diisi");
       return;
     }
@@ -307,27 +300,28 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-300">
-                    SKU / Kode Barang <span className="text-rose-400">*</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleGenerateSku}
-                    className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    Generate SKU
-                  </button>
-                </div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  SKU / Kode Barang{" "}
+                  {productWithUnits ? (
+                    <span className="text-rose-400">*</span>
+                  ) : (
+                    <span className="text-[11px] font-normal text-slate-500">
+                      (Opsional)
+                    </span>
+                  )}
+                </label>
                 <input
                   type="text"
                   value={sku}
-                  onChange={(e) => setSku(e.target.value.toUpperCase())}
-                  placeholder="Contoh: INDOMIE-001"
+                  onChange={(e) => setSku(e.target.value)}
+                  placeholder={
+                    productWithUnits
+                      ? "Contoh: Prod-1234"
+                      : "Opsional (otomatis dibuat jika kosong)"
+                  }
                   maxLength={80}
                   className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono placeholder-slate-500 text-xs focus:outline-none focus:border-indigo-500"
-                  autoFocus
+                  autoFocus={!productWithUnits ? false : true}
                 />
               </div>
 

@@ -852,3 +852,101 @@ async fn test_location_delete_fk_guards_return_validation_errors() {
 
     teardown_test_db(pool, profile, test_db_name).await;
 }
+
+#[tokio::test]
+async fn test_product_create_optional_sku_autogenerates_prod_4digits() {
+    let (pool, profile, test_db_name) = setup_test_db().await;
+
+    let cat = category_create(
+        &pool,
+        CategoryInput {
+            name: "Auto SKU Category".to_string(),
+            description: None,
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let u_pcs = unit_create(
+        &pool,
+        UnitInput {
+            name: "Piece Auto".to_string(),
+            symbol: "PcsA".to_string(),
+            measurement_type: "COUNT".to_string(),
+            is_active: Some(true),
+        },
+    )
+    .await
+    .unwrap();
+
+    let created = product_create(
+        &pool,
+        ProductCreateInput {
+            sku: "   ".to_string(),
+            name: "Produk Tanpa SKU".to_string(),
+            description: None,
+            category_id: cat.id,
+            base_unit_id: u_pcs.id,
+            min_stock_qty: dec!(1),
+            min_stock_unit_id: u_pcs.id,
+            reorder_point_qty: dec!(2),
+            reorder_point_unit_id: u_pcs.id,
+            units: vec![ProductUnitInput {
+                id: None,
+                from_unit_id: u_pcs.id,
+                to_unit_id: u_pcs.id,
+                conversion_factor: dec!(1),
+                barcode: None,
+                selling_price: dec!(10000),
+                is_base_unit: true,
+            }],
+        },
+    )
+    .await
+    .expect("Creating a product with blank SKU should auto-generate Prod-####");
+
+    assert!(
+        created.product.sku.starts_with("Prod-"),
+        "Generated SKU '{}' should start with 'Prod-'",
+        created.product.sku
+    );
+    let suffix = &created.product.sku["Prod-".len()..];
+    assert_eq!(suffix.len(), 4, "SKU suffix '{}' should be 4 digits", suffix);
+    assert!(
+        suffix.chars().all(|c| c.is_ascii_digit()),
+        "SKU suffix '{}' should contain only ASCII digits",
+        suffix
+    );
+
+    // Updating existing product with blank SKU remains rejected
+    let update_err = product_update(
+        &pool,
+        created.product.id,
+        ProductUpdateInput {
+            sku: "   ".to_string(),
+            name: "Produk Tanpa SKU".to_string(),
+            description: None,
+            category_id: cat.id,
+            base_unit_id: u_pcs.id,
+            min_stock_qty: dec!(1),
+            min_stock_unit_id: u_pcs.id,
+            reorder_point_qty: dec!(2),
+            reorder_point_unit_id: u_pcs.id,
+            is_active: true,
+            units: vec![ProductUnitInput {
+                id: Some(created.units[0].id),
+                from_unit_id: u_pcs.id,
+                to_unit_id: u_pcs.id,
+                conversion_factor: dec!(1),
+                barcode: None,
+                selling_price: dec!(10000),
+                is_base_unit: true,
+            }],
+        },
+    )
+    .await;
+    assert!(matches!(update_err, Err(AppError::Validation(_))));
+
+    teardown_test_db(pool, profile, test_db_name).await;
+}

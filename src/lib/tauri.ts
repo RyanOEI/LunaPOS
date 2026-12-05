@@ -303,4 +303,14 @@ export const api = {
     invoke<AuditTrailData>("report_audit_trail", { filter }),
   reportExportExcel: (reportType: string, filter: Record<string, unknown>) =>
     invoke<number[]>("report_export_excel", { reportType, filter }),
+  reportExportExcelSaveAs: (
+    reportType: string,
+    filter: Record<string, unknown>,
+    defaultFilename: string
+  ) =>
+    invoke<string | null>("report_export_excel_save_as", {
+      reportType,
+      filter,
+      defaultFilename,
+    }),
 };

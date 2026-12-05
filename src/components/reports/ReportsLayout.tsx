@@ -323,10 +323,14 @@ export const ReportsLayout: React.FC<{
       const target = map[activeTab];
       return downloadReportExcel(target.type, target.filter);
     },
-    onSuccess: (filename) => {
+    onSuccess: (savedPath) => {
+      if (!savedPath) {
+        setExportMsg(null);
+        return;
+      }
       setExportMsg({
         type: "ok",
-        text: `File Excel berhasil diunduh: ${filename}`,
+        text: `File Excel berhasil disimpan ke: ${savedPath}`,
       });
     },
     onError: (err) => {

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use rand::Rng;
 use rust_decimal::Decimal;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
@@ -926,14 +927,30 @@ async fn validate_active_units(conn: &mut PgConnection, unit_ids: &[Uuid]) -> Re
     Ok(())
 }
 
+async fn generate_unique_sku(conn: &mut PgConnection) -> Result<String, AppError> {
+    for _ in 0..30 {
+        let num: u16 = rand::thread_rng().gen_range(0..10_000);
+        let candidate = format!("Prod-{:04}", num);
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM products WHERE LOWER(sku) = LOWER($1))")
+                .bind(&candidate)
+                .fetch_one(&mut *conn)
+                .await?;
+        if !exists {
+            return Ok(candidate);
+        }
+    }
+    let suffix = &Uuid::new_v4().simple().to_string()[..6].to_uppercase();
+    Ok(format!("Prod-{}", suffix))
+}
+
 pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<ProductWithUnits, AppError> {
-    let sku = data.sku.trim();
+    let provided_sku = data.sku.trim().to_string();
     let name = data.name.trim();
 
-    if sku.is_empty() {
-        return Err(AppError::Validation("Product SKU cannot be empty".to_string()));
+    if !provided_sku.is_empty() {
+        validate_max_chars(&provided_sku, 80, "Product SKU")?;
     }
-    validate_max_chars(sku, 80, "Product SKU")?;
     if name.is_empty() {
         return Err(AppError::Validation("Product name cannot be empty".to_string()));
     }
@@ -982,13 +999,22 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
     let desc = data.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
 
-    let existing_sku: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM products WHERE LOWER(sku) = LOWER($1)")
-        .bind(sku)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if existing_sku.is_some() {
-        return Err(AppError::Validation(format!("Product with SKU '{}' already exists", sku)));
-    }
+    let sku = if provided_sku.is_empty() {
+        generate_unique_sku(&mut *tx).await?
+    } else {
+        let existing_sku: Option<(Uuid,)> =
+            sqlx::query_as("SELECT id FROM products WHERE LOWER(sku) = LOWER($1)")
+                .bind(&provided_sku)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if existing_sku.is_some() {
+            return Err(AppError::Validation(format!(
+                "Product with SKU '{}' already exists",
+                provided_sku
+            )));
+        }
+        provided_sku
+    };
 
     validate_active_category(&mut *tx, data.category_id).await?;
     let mut referenced_unit_ids = vec![
@@ -1026,7 +1052,7 @@ pub async fn product_create(pool: &PgPool, data: ProductCreateInput) -> Result<P
         RETURNING id
         "#,
     )
-    .bind(sku)
+    .bind(&sku)
     .bind(name)
     .bind(desc)
     .bind(data.category_id)
@@ -1252,7 +1278,7 @@ pub async fn product_update(
         WHERE id = $11
         "#,
     )
-    .bind(sku)
+    .bind(&sku)
     .bind(name)
     .bind(desc)
     .bind(data.category_id)

@@ -43,7 +43,10 @@ pub async fn hardware_test_print(
         .await
         .map_err(|e| e.to_string())?;
     let effective = resolve_effective_printer_config(config, &state).await;
-    test_print(effective).map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || test_print(effective))
+        .await
+        .map_err(|e| format!("Hardware task error: {}", e))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -56,7 +59,10 @@ pub async fn hardware_test_drawer_kick(
         .await
         .map_err(|e| e.to_string())?;
     let effective = resolve_effective_printer_config(config, &state).await;
-    test_drawer_kick(effective).map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || test_drawer_kick(effective))
+        .await
+        .map_err(|e| format!("Hardware task error: {}", e))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -67,7 +73,9 @@ pub async fn hardware_list_devices(
         .require_permission("hardware.manage")
         .await
         .map_err(|e| e.to_string())?;
-    Ok(list_available_devices())
+    tokio::task::spawn_blocking(list_available_devices)
+        .await
+        .map_err(|e| format!("Device scan task error: {}", e))
 }
 
 #[tauri::command]

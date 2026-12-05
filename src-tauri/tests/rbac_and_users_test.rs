@@ -845,6 +845,7 @@ async fn test_serial_scanner_fallback_utf8_receipt_and_product_report_filter() {
     let sale_detail = get_sale_detail(&pool, sale_a.sale_id).await.unwrap();
     let receipt_txt = format_sale_receipt(&settings, &sale_detail, 58);
     assert!(receipt_txt.contains("TOKO ÉCLAIR"));
+    assert!(!receipt_txt.contains("Lokasi:"));
 
     // Verify sales_report product_id filter applies to by_cashier and by_payment_method
     let filtered = sales_report(

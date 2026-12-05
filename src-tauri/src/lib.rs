@@ -119,6 +119,7 @@ pub fn run() {
             report_audit_trail,
             report_filter_options,
             report_export_excel,
+            report_export_excel_save_as,
             // Settings commands
             settings_get,
             settings_update,

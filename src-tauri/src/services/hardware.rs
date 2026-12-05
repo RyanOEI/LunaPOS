@@ -397,11 +397,19 @@ pub fn scan_os_printers() -> Vec<DetectedPrinter> {
 }
 
 #[cfg(target_os = "windows")]
+fn hidden_powershell_command() -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new("powershell");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.args(["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive"]);
+    cmd
+}
+
+#[cfg(target_os = "windows")]
 pub fn scan_os_printers() -> Vec<DetectedPrinter> {
-    let Ok(out) = Command::new("powershell")
+    let Ok(out) = hidden_powershell_command()
         .args([
-            "-NoProfile",
-            "-NonInteractive",
             "-Command",
             "Get-Printer | Select-Object Name,DriverName,PortName,Default | ConvertTo-Json -Compress",
         ])
@@ -787,7 +795,6 @@ pub fn format_sale_receipt(settings: &StoreSettings, detail: &SaleDetail, paper_
         &detail.sale.sale_date.format("%d/%m/%Y %H:%M").to_string(),
         w,
     ));
-    lines.push(lr_line("Lokasi:", &detail.location_name, w));
     lines.push(lr_line("Kasir:", &detail.cashier_full_name, w));
     if let Some(cust) = &detail.sale.customer_name {
         if !cust.trim().is_empty() {
@@ -1152,8 +1159,8 @@ public class RawPrinterHelper {
 "@
 [RawPrinterHelper]::SendRaw($printerName, $raw)
 "#;
-    let mut child = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+    let mut child = hidden_powershell_command()
+        .args(["-Command", script])
         .env("LUNAPOS_PRINTER_NAME", &queue)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
